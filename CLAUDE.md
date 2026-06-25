@@ -272,6 +272,14 @@ Track consumables that should run out — otherwise dungeon attrition silently d
 - **Lighting:** `light_torch(character, "torch"|"lantern")` consumes one and starts a timer that ticks via `advance_time`; check `light_state()` periodically.
 - **Use:** `consume(character, item, qty)` — 1 arrow per shot, 1 ration per PC per day, 1 per potion/holy_water poured. A failing torch is a believability anchor; don't forget it.
 
+## Economy and Purchases
+
+Coin is tool-tracked, never narrated loose. The party shares one coin pool, and the dashboard reads it live — so any spend you narrate without recording silently desyncs the sheet from the fiction.
+
+- **Every coin movement goes through `update_coin(delta)`** — a room or meal, gear at the Trader or smithy, bribes, tolls, fines, rewards, found or looted coin. Format the delta as `±N<denom>` (e.g. `-5sp`, `-12gp`, `+30gp`, `+3ep`). Call it **before** narrating the result, exactly as treasure goes through `generate_treasure` and consumables through `consume`.
+- **Never state a price as paid, or a purchase as made, without recording the delta.** "You hand over two silver for the ale" is only true after `update_coin(-2sp)`. If a price is unset, set it (Trader/smithy/inn rates), record it, then narrate.
+- **Bought gear is real gear:** when a purchase adds equipment the party will use or carry, also `add_inventory(character, item, qty)` so weight and later `consume` stay honest.
+
 ## Travel and Weather
 
 For overland travel, use `travel(destination, terrain, days|distance_miles, base_pace_mpd, forced_march)`. It runs each day in order: rolls weather, rolls encounter, consumes one ration per PC, advances the calendar, and ticks every world clock. Resolve any flagged encounters and narrate any completed clocks before the party arrives.

@@ -11,12 +11,26 @@ RULES_DB = BASE_DIR / "global" / "rules.db"
 SOURCE_LABELS = {
     "phb": "Player's Handbook",
     "dmg": "Dungeon Master Guide",
-    "mm": "Monster Manual",
+    "mm": "Monstrous Manual",
     "mm2": "Monster Manual II",
     "ff": "Fiend Folio",
     "ddg": "Deities & Demigods",
     "ct": "Player's Option: Combat & Tactics",
 }
+
+
+def _source_label(code: str) -> str:
+    """Friendly label for a source code. `mm` is the only edition-divergent one:
+    AD&D 2e shipped the "Monstrous Manual", 1e the "Monster Manual". Default to
+    the 2e name and override only for 1e campaigns, so 2e users see no change."""
+    if code == "mm":
+        try:
+            import _campaign as _c
+            if _c.ruleset() == "1e":
+                return "Monster Manual"
+        except Exception:
+            pass
+    return SOURCE_LABELS.get(code, code)
 
 
 def _escape_fts(query: str) -> str:
@@ -67,7 +81,7 @@ def register(mcp):
             results = [
                 {
                     "source":  r["source"],
-                    "label":   SOURCE_LABELS.get(r["source"], r["source"]),
+                    "label":   _source_label(r["source"]),
                     "chapter": r["chapter"] or "",
                     "section": r["section"] or "",
                     "excerpt": r["excerpt"],

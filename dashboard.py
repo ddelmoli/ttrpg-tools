@@ -17,6 +17,7 @@ from flask import Flask, Response, abort, jsonify, redirect, render_template_str
 import _campaign as _c
 from tools import campaign_archive as _arch
 from tools import export_session as _export
+from tools import char_pdf as _cpdf
 from tools import item_weights as _iw
 from tools import homebrew_classes as _hb
 from tools import dm_session as _dm
@@ -7866,10 +7867,59 @@ def character_sheet(slug: str):
     bg_html = _markdown_to_html(background_md) if background_md else _markdown_to_html(md_content)
     panels.append(_sheet_panel("Background", bg_html))
 
-    body = '<div class="sheet">' + header + "".join(p for p in panels if p) + '</div>'
+    # PDF download bar — fill the classic 1e fillable templates from this sheet.
+    pdf_btns = [
+        f'<a class="btn" href="/sheets/{html.escape(slug)}/pdf" '
+        f'style="display:inline-block;padding:6px 14px;margin:2px;'
+        f'border:1px solid var(--accent-gold,#9a7d3a);border-radius:6px;'
+        f'text-decoration:none;color:inherit">⬇ PDF character sheet</a>'
+    ]
+    if _cpdf.is_caster(cfg, slug):
+        pdf_btns.append(
+            f'<a class="btn" href="/sheets/{html.escape(slug)}/spellbook.pdf" '
+            f'style="display:inline-block;padding:6px 14px;margin:2px;'
+            f'border:1px solid var(--accent-gold,#9a7d3a);border-radius:6px;'
+            f'text-decoration:none;color:inherit">⬇ PDF spellbook</a>')
+    pdf_bar = f'<div style="margin:10px 0">{"".join(pdf_btns)}</div>'
+
+    body = '<div class="sheet">' + header + pdf_bar + "".join(p for p in panels if p) + '</div>'
     if regen_dialog_html:
         body += regen_dialog_html + _SHEET_PORTRAIT_JS
     return render(f"{html.escape(name)} — {html.escape(campaign_name)}", body)
+
+
+def _slugify(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", (s or "char").lower()).strip("-") or "char"
+
+
+@app.route("/sheets/<slug>/pdf")
+def character_sheet_pdf(slug: str):
+    cfg = _c.load_campaign()
+    char = (cfg.get("characters", {}).get(slug) or cfg.get("npcs", {}).get(slug))
+    if not char:
+        abort(404)
+    try:
+        data = _cpdf.fill_character_sheet(cfg, slug)
+    except Exception as exc:
+        return Response(f"PDF generation failed: {exc}", status=500, mimetype="text/plain")
+    fn = _slugify(char.get("label", slug)) + "-sheet.pdf"
+    return Response(data, mimetype="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{fn}"'})
+
+
+@app.route("/sheets/<slug>/spellbook.pdf")
+def character_spellbook_pdf(slug: str):
+    cfg = _c.load_campaign()
+    char = (cfg.get("characters", {}).get(slug) or cfg.get("npcs", {}).get(slug))
+    if not char:
+        abort(404)
+    try:
+        data = _cpdf.fill_spellbook(cfg, slug)
+    except Exception as exc:
+        return Response(f"PDF generation failed: {exc}", status=500, mimetype="text/plain")
+    fn = _slugify(char.get("label", slug)) + "-spellbook.pdf"
+    return Response(data, mimetype="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{fn}"'})
 
 
 def _holding_portrait_html(kind: str, slug: str, current: str = "") -> str:

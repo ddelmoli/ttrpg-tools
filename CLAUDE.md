@@ -48,6 +48,22 @@ Do not acknowledge them in the reply. Do not narrate them. Do not write a one-li
 
 ---
 
+## Rules Edition (1e / 2e)
+
+These procedures are written for AD&D 2nd Edition by default. A campaign may opt into **1st Edition** via its `system`/`ruleset` (e.g. "AD&D 1st Edition" or "OSRIC"). When it does, the harness injects a binding 1e directive into your turn prompt at instruction-level authority — follow it.
+
+What stays the same in 1e: the **combat pipeline and all dice tools** are edition-neutral (d20, descending AC, hit/damage resolution, conditions, effects) — use them exactly as described here.
+
+What changes in 1e (1e wins; look it up, don't substitute 2e values):
+- **To-hit** uses the 1e attack matrices (by attacker class/level or monster HD vs. target AC). THAC0 is shorthand and agrees with the table across the normal AC range; consult the table for fidelity at very low ACs.
+- **Saving throws** use the 1e tables by class group and level.
+- **No 2e non-weapon-proficiency system** by default — use 1e secondary skills / ability checks and the 1e thief-skill progression.
+- **Classes, XP, hit dice, spell lists, demihuman level limits, initiative/weapon-speed, surprise** follow 1e.
+
+Authoritative 1e text is available through `rules_lookup`/`rules_section` (sources `phb`, `dmg`, `mm`, plus `mm2`, `ff`, `ddg`). When the tooling has a populated `1e.db`, the lookup/derivation tools return 1e numbers directly for 1e campaigns; otherwise consult the reference before narrating a divergent mechanic.
+
+---
+
 ## Hidden State and the Fourth Wall
 
 Some facts are known to you (the DM) but not to the player. Examples: the innkeeper's hidden allegiance, a foreshadowed truth, a failed perception roll the player should not realise they failed, the actual truth value of a rumour the party has heard.

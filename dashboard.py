@@ -28,6 +28,7 @@ from tools import _dungml_http as _dh
 _MONSTERS_DB  = Path(__file__).parent / "global" / "monsters.db"
 _MONSTERS_DIR = Path(__file__).parent / "global" / "monsters"
 _2E_DB        = Path(__file__).parent / "global" / "2e.db"
+_1E_DB        = Path(__file__).parent / "global" / "1e.db"
 _GREYHAWK_DB  = Path(__file__).parent / "settings" / "greyhawk" / "greyhawk.db"
 _GREYHAWK_IMG = Path(__file__).parent / "settings" / "greyhawk" / "images"
 
@@ -1759,7 +1760,8 @@ def _party_body(heading_tag: str = "h1", heading_text: str | None = None) -> str
         stats_parts = []
         if ac is not None:
             stats_parts.append(f"<strong>AC:</strong> {html.escape(str(ac))}")
-        if thac0 is not None:
+        # 1e uses the attack matrices, not THAC0 — hide the THAC0 chip for 1e campaigns.
+        if thac0 is not None and _c.ruleset(cfg) != "1e":
             stats_parts.append(f"<strong>THAC0:</strong> {html.escape(str(thac0))}")
         stats_html = ""
         if stats_parts:
@@ -7329,6 +7331,11 @@ def _encumbrance_html(char: dict, state: dict, key: str) -> str:
             f'</div>'
         )
 
+    # Item weights are edition-neutral, but the reference DB is 2e-built — label
+    # it generically for 1e campaigns so it doesn't read as a 2e mismatch.
+    _item_db = "item DB" if _c.ruleset() == "1e" else "2e item DB"
+    _item_adj = "" if _c.ruleset() == "1e" else "2e "
+
     # Per-item breakdown
     item_rows = []
     for it in enc["items"]:
@@ -7339,7 +7346,7 @@ def _encumbrance_html(char: dict, state: dict, key: str) -> str:
         wsrc = it.get("source", "unknown")
 
         if wsrc == "unknown":
-            unit_cell = '<span class="muted" title="not found in 2e item DB or PHB">— lb</span>'
+            unit_cell = f'<span class="muted" title="not found in {_item_db} or PHB">— lb</span>'
             sub_cell  = '<span class="muted">—</span>'
         elif wsrc == "negligible":
             unit_cell = '<span class="muted" title="PHB lists this as negligible (10/lb)">≈ 0</span>'
@@ -7354,7 +7361,7 @@ def _encumbrance_html(char: dict, state: dict, key: str) -> str:
         if wsrc == "phb":
             src_chips.append('<span class="tag" style="font-size:.7em;background:#1a2a3a;color:#a0c0e0;border-color:#3a5a7a" title="weight from PHB Chapter 6">PHB</span>')
         elif wsrc == "alias":
-            src_chips.append('<span class="tag" style="font-size:.7em" title="resolved via alias to a canonical 2e item">alias</span>')
+            src_chips.append(f'<span class="tag" style="font-size:.7em" title="resolved via alias to a canonical {_item_adj}item">alias</span>')
         chips_html = " ".join(src_chips)
 
         qty_cell = f'×{qty}' if qty > 1 else ''
@@ -7399,7 +7406,7 @@ def _encumbrance_html(char: dict, state: dict, key: str) -> str:
         f'<div class="enc-bands">{"".join(rows)}</div>'
         f'{item_table}'
         f'<p class="muted" style="font-size:.8em;margin-top:6px">'
-        f'Sources: 2e item DB · <span class="tag" style="font-size:.7em">alias</span> matched to canonical name · '
+        f'Sources: {_item_db} · <span class="tag" style="font-size:.7em">alias</span> matched to canonical name · '
         f'<span class="tag" style="font-size:.7em;background:#1a2a3a;color:#a0c0e0;border-color:#3a5a7a">PHB</span> '
         f'sourced from PHB Chapter 6 · '
         f'“≈ 0” means PHB lists the item as negligible (10 per pound) · '
@@ -7573,7 +7580,11 @@ def _vitals_row(char: dict, cstate: dict) -> str:
         items.append(
             f'<div class="vital"><span class="vital-label">HP</span>{_hp_meter_html(hp_cur, hp_max)}</div>'
         )
-    for label, key in (("AC", "ac"), ("THAC0", "thac0")):
+    vital_fields = [("AC", "ac")]
+    # 1e resolves to-hit off the attack matrices, not THAC0 — omit the chip in 1e.
+    if _c.ruleset() != "1e":
+        vital_fields.append(("THAC0", "thac0"))
+    for label, key in vital_fields:
         v = char.get(key)
         if v is not None and v != "":
             items.append(
@@ -9258,10 +9269,13 @@ def classes():
     # Collect (name, slug, hit_die, pr_str, is_homebrew) entries from both sources.
     entries: list[tuple[str, str, str, str, bool, str]] = []
 
-    if _2E_DB.exists():
-        conn = _db(_2E_DB)
+    use_1e = _c.ruleset() == "1e" and _1E_DB.exists()
+    ref_db = _1E_DB if use_1e else _2E_DB
+    ref_table = "classes_1e" if use_1e else "classes"
+    if ref_db.exists():
+        conn = _db(ref_db)
         for r in conn.execute(
-            "SELECT name, hit_die, prime_requisite FROM classes ORDER BY name"
+            f"SELECT name, hit_die, prime_requisite FROM {ref_table} ORDER BY name"
         ).fetchall():
             slug = re.sub(r"[^a-z0-9]+", "-", r["name"].lower()).strip("-")
             try:
@@ -9334,6 +9348,17 @@ def class_detail(slug: str):
             "nonweapon_proficiency_slots", "progression_tables",
             "source", "source_url",
         ) if hb.get(k) is not None}
+    elif _c.ruleset() == "1e" and _1E_DB.exists():
+        conn = _db(_1E_DB)
+        cls_row = conn.execute(
+            "SELECT * FROM classes_1e WHERE slug=? OR lower(name)=? LIMIT 1",
+            (slug, slug.replace("-", " ")),
+        ).fetchone()
+        if cls_row is not None:
+            level_rows = conn.execute(
+                "SELECT * FROM class_levels_1e WHERE class_name=? ORDER BY level",
+                (cls_row["name"],),
+            ).fetchall()
     elif _2E_DB.exists():
         name_pattern = slug.replace("-", " ")
         conn = _db(_2E_DB)
@@ -9371,7 +9396,11 @@ def class_detail(slug: str):
     # Build XP / progression table
     has_spells = any(_g(r, "spell_slots") for r in level_rows)
 
-    header_cells = "<tr><th>Level</th><th>XP</th><th>HD</th><th>THAC0</th><th>Atk</th>"
+    # 1e resolves to-hit off the attack matrices, not THAC0 — drop the column in 1e.
+    show_thac0 = _c.ruleset() != "1e"
+    header_cells = "<tr><th>Level</th><th>XP</th><th>HD</th>"
+    header_cells += "<th>THAC0</th>" if show_thac0 else ""
+    header_cells += "<th>Atk</th>"
     header_cells += "<th>Para</th><th>RSW</th><th>Pet</th><th>Brth</th><th>Spell</th>"
     if has_spells:
         header_cells += "<th>Spell Slots</th>"
@@ -9395,8 +9424,8 @@ def class_detail(slug: str):
             f"<td>{_g(r, 'level')}</td>"
             f"<td>{xp}</td>"
             f"<td>{html.escape(_g(r, 'hit_dice') or '—')}</td>"
-            f"<td>{_g(r, 'thac0') or '—'}</td>"
-            f"<td>{html.escape(str(_g(r, 'attacks') or '—'))}</td>"
+            + (f"<td>{_g(r, 'thac0') or '—'}</td>" if show_thac0 else "")
+            + f"<td>{html.escape(str(_g(r, 'attacks') or '—'))}</td>"
             f"<td>{_g(r, 'save_paralysis') or '—'}</td>"
             f"<td>{_g(r, 'save_rsw') or '—'}</td>"
             f"<td>{_g(r, 'save_petrify') or '—'}</td>"
@@ -10455,8 +10484,11 @@ _REFERENCE_SECTIONS = [
 @app.route("/reference")
 def reference_index():
     """Single hub linking to each lookup browser."""
+    is_1e = _c.ruleset() == "1e"
     cards = []
     for href, title, blurb in _REFERENCE_SECTIONS:
+        if is_1e:  # 1e uses attack matrices, not THAC0 — drop it from blurbs
+            blurb = blurb.replace("THAC0, ", "").replace(", THAC0", "")
         cards.append(
             f'<a class="card" href="{href}" '
             f'style="display:block;text-decoration:none;color:inherit">'
@@ -10464,9 +10496,10 @@ def reference_index():
             f'<p class="muted" style="margin-bottom:0">{html.escape(blurb)}</p>'
             f'</a>'
         )
+    edition = "1st Edition" if _c.ruleset() == "1e" else "2nd Edition"
     body = (
         '<h1>Reference</h1>'
-        '<p class="muted">Lookup browsers for the AD&amp;D 2e rules data.</p>'
+        f'<p class="muted">Lookup browsers for the AD&amp;D {edition} rules data.</p>'
         '<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr))">'
         + ''.join(cards) +
         '</div>'

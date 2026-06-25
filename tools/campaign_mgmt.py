@@ -332,6 +332,13 @@ def register(mcp):
         cfg = _c.load_campaign()
         state = _c.load_state(cfg)
 
+        # 1e campaigns: derive to-hit AC0 from the 1e attack tables when the
+        # class is known (keeps the caller-supplied thac0 as fallback).
+        if _c.ruleset(cfg) == "1e":
+            t1e = _c.thac0_1e(cls, level)
+            if t1e is not None:
+                thac0 = t1e
+
         saves_norm = _c.normalize_saves(saves) or _c.base_saves_for(cls, level)
         if not saves_norm:
             # Class unknown to the 2e DB and no explicit saves passed — fall back

@@ -497,6 +497,45 @@ def _instructions_addendum() -> str | None:
     return _INSTRUCTIONS_PREFIX + body
 
 
+# --- Rules edition (1e / 2e) ---------------------------------------------
+# When a campaign is set to 1st Edition, the baseline CLAUDE.md procedures are
+# written for 2e, so this directive (injected at instruction-level authority)
+# tells the DM to resolve edition-divergent mechanics by 1e rules, leaning on
+# the 1e reference already indexed for rules_lookup.
+_EDITION_1E_ADDENDUM = (
+    "EDITION — ADVANCED DUNGEONS & DRAGONS 1st EDITION. This campaign runs on "
+    "1e/OSRIC rules, not 2e. The combat pipeline tools are edition-neutral (d20, "
+    "descending AC, hit/damage rolls, conditions) and are still used exactly as "
+    "in CLAUDE.md. But where 1e and 2e diverge, 1e WINS, and you must consult the "
+    "1e reference rather than 2e memory: use rules_lookup(source='phb'/'dmg'/'mm') "
+    "and rules_section for class tables, saving throws, spells, and combat rules. "
+    "Specifics: (1) TO-HIT uses the 1e attack matrices — resolve attacks against "
+    "the 1e to-hit tables for the attacker's class/level (or monster HD) vs. the "
+    "target's AC; THAC0 is only a shorthand and matches the table for the normal "
+    "AC range. (2) SAVING THROWS use the 1e tables by class group and level. "
+    "(3) No 2e non-weapon-proficiency system by default; use 1e secondary skills / "
+    "ability checks and the 1e thief skill progression. (4) Classes, XP, hit dice, "
+    "spell lists, and demihuman level limits follow 1e. (5) Initiative/weapon-speed "
+    "and surprise follow 1e. When unsure of a 1e number, look it up before "
+    "narrating — do not substitute the 2e value."
+)
+
+
+def _edition_addendum() -> str | None:
+    """1e rules directive when the active campaign is 1st Edition, else None."""
+    try:
+        import _campaign as _c
+        slug = _active_campaign_slug()
+        if not slug:
+            return None
+        cfg = _c.load_campaign(slug)
+        if _c.ruleset(cfg) == "1e":
+            return _EDITION_1E_ADDENDUM
+    except Exception:
+        return None
+    return None
+
+
 def _recent_violations_addendum() -> str | None:
     """Build a system-prompt addendum listing recent procedural lapses the
     model should NOT repeat in its next reply. Returns ``None`` when there
@@ -1024,6 +1063,11 @@ def _build_args(message: str, sid: str | None, rehydrate: bool = False) -> list[
     instructions = _instructions_addendum()
     if instructions:
         parts.append(instructions)
+    # Rules edition (1e) — binding mechanical directive, just below the
+    # per-campaign canon lock and above tone/detail.
+    edition = _edition_addendum()
+    if edition:
+        parts.append(edition)
     tone = _tone_addendum()
     if tone:
         parts.append(tone)

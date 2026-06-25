@@ -72,7 +72,10 @@ def register(mcp):
                 "ac":                row["armor_class"],
                 "move":              row["move"],
                 "hit_dice":          row["hit_dice"],
-                "thac0":             row["thac0"],
+                # 1e campaigns: a monster attacks as a Fighter of level = its HD
+                # (OSRIC). Fall back to the stored value if HD can't be parsed.
+                "thac0":             (_c.thac0_1e_monster(row["hit_dice"])
+                                      if _c.ruleset() == "1e" else None) or row["thac0"],
                 "pct_in_lair":       row["pct_in_lair"],
                 "treasure_type":     row["treasure_type"],
                 "no_of_attacks":     row["no_of_attacks"],

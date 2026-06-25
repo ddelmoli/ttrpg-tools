@@ -9,6 +9,7 @@ BASE_DIR      = Path(__file__).parent
 CAMPAIGNS_DIR = BASE_DIR / "campaigns"
 ACTIVE_FILE   = BASE_DIR / ".active"
 _2E_DB        = BASE_DIR / "global" / "2e.db"
+_1E_DB        = BASE_DIR / "global" / "1e.db"
 
 # Canonical AD&D 2e saving-throw order. The sheet renderer (dashboard._saves_grid)
 # keys panel boxes off these identifiers — keep them in sync.
@@ -37,9 +38,14 @@ def normalize_saves(saves) -> list[dict]:
     return [{"type": t, "value": by_type[t]} for t in SAVE_TYPES if t in by_type]
 
 
-def base_saves_for(cls: str, level: int) -> list[dict]:
-    """Class+level base saves from global/2e.db in canonical shape. Returns []
+def base_saves_for(cls: str, level: int, ruleset_: str | None = None) -> list[dict]:
+    """Class+level base saves in canonical shape. Edition-aware: 1e campaigns
+    read global/1e.db (OSRIC tables), 2e campaigns read global/2e.db. ``ruleset_``
+    overrides detection (else inferred from the active campaign). Returns []
     when the class is unknown or the db is missing — caller picks the fallback."""
+    rs = (ruleset_ or ruleset()).lower()
+    if rs == "1e":
+        return _base_saves_1e(cls, level)
     if not _2E_DB.exists() or not cls or not level:
         return []
     import sqlite3
@@ -57,6 +63,80 @@ def base_saves_for(cls: str, level: int) -> list[dict]:
     if not row:
         return []
     return normalize_saves(list(row))
+
+
+def _class_group_1e(cls: str, kind: str = "save") -> str | None:
+    """Map a class name to its 1e save_group / attack_group, or None."""
+    if not _1E_DB.exists() or not cls:
+        return None
+    import sqlite3
+    col = "save_group" if kind == "save" else "attack_group"
+    try:
+        conn = sqlite3.connect(_1E_DB)
+        row = conn.execute(
+            f"SELECT {col} FROM class_group_1e WHERE lower(class_name)=lower(?)",
+            (cls.strip(),)).fetchone()
+        conn.close()
+    except Exception:
+        return None
+    return row[0] if row else None
+
+
+def _base_saves_1e(cls: str, level: int) -> list[dict]:
+    """1e base saves for a class+level (positional ppd/rsw/petr/breath/spell)."""
+    grp = _class_group_1e(cls, "save")
+    if not grp or not level:
+        return []
+    import sqlite3
+    try:
+        conn = sqlite3.connect(_1E_DB)
+        row = conn.execute(
+            "SELECT ppd, rsw, petr, breath, spell FROM saves_1e "
+            "WHERE class_group=? AND lvl_min<=? AND lvl_max>=? LIMIT 1",
+            (grp, int(level), int(level))).fetchone()
+        conn.close()
+    except Exception:
+        return []
+    return normalize_saves(list(row)) if row else []
+
+
+def thac0_1e(cls: str, level: int) -> int | None:
+    """1e to-hit Armour Class 0 for a class+level, or None if unknown."""
+    grp = _class_group_1e(cls, "attack")
+    if not grp or not level:
+        return None
+    import sqlite3
+    try:
+        conn = sqlite3.connect(_1E_DB)
+        row = conn.execute(
+            "SELECT thac0 FROM attack_1e "
+            "WHERE class_group=? AND lvl_min<=? AND lvl_max>=? LIMIT 1",
+            (grp, int(level), int(level))).fetchone()
+        conn.close()
+    except Exception:
+        return None
+    return int(row[0]) if row else None
+
+
+def thac0_1e_monster(hd) -> int | None:
+    """1e monster to-hit AC0: a monster attacks as a Fighter whose level equals
+    its Hit Dice (OSRIC convention). Accepts an int/float HD or an HD string
+    like '4+1' / '1-4 hit points'. Returns None if it can't parse HD."""
+    import re
+    if hd is None:
+        return None
+    if isinstance(hd, str):
+        s = hd.strip().lower().replace("½", ".5")
+        if "hit point" in s:
+            m = re.search(r"(\d+)", s)
+            hd = max(1, round(int(m.group(1)) / 4.5)) if m else None
+        else:
+            m = re.match(r"(\d+(?:\.\d+)?)", s)
+            hd = float(m.group(1)) if m else None
+    if hd is None:
+        return None
+    lvl = int(hd) if hd >= 1 else 1
+    return thac0_1e("fighter", lvl)
 
 _cache: dict | None = None
 _cache_mtime: float = 0.0
@@ -142,6 +222,26 @@ def load_campaign(name: str | None = None) -> dict:
         _cache = cfg
         _cache_mtime = m
     return cfg
+
+
+def ruleset(cfg: dict | None = None) -> str:
+    """Return the campaign's rules edition: '1e' or '2e' (default '2e').
+
+    Honors an explicit cfg['ruleset'] if present; otherwise infers from the
+    free-text cfg['system'] string ('AD&D 1st Edition', '1e', 'OSRIC', ... -> 1e).
+    """
+    if cfg is None:
+        try:
+            cfg = load_campaign()
+        except Exception:
+            return "2e"
+    rs = str(cfg.get("ruleset") or "").strip().lower()
+    if rs in ("1e", "2e"):
+        return rs
+    sys = str(cfg.get("system") or "").lower()
+    if "1st" in sys or "1e" in sys or "osric" in sys or "first edition" in sys:
+        return "1e"
+    return "2e"
 
 
 def save_campaign(cfg: dict):

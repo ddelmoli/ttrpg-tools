@@ -11,6 +11,8 @@ from pathlib import Path
 
 from flask import abort, jsonify, request, send_from_directory
 
+import _campaign as _c
+
 
 _MONSTERS_PER_PAGE = 60
 
@@ -359,7 +361,8 @@ def init(app, *, get_cfg, render, db_get, _MONSTERS_DB, _MONSTERS_DIR,
                 f'<p class="muted" style="margin:0;font-size:.9em">'
                 f'HD&nbsp;{html.escape(str(r["hit_dice"] or "—"))} &nbsp;·&nbsp; '
                 f'AC&nbsp;{html.escape(str(r["armor_class"] or "—"))} &nbsp;·&nbsp; '
-                f'THAC0&nbsp;{html.escape(str(r["thac0"] or "—"))} &nbsp;·&nbsp; '
+                # 1e uses attack matrices, not THAC0 — omit the THAC0 chip in 1e.
+                f'{("THAC0&nbsp;" + html.escape(str(r["thac0"] or "—")) + " &nbsp;·&nbsp; ") if _c.ruleset() != "1e" else ""}'
                 f'Dmg&nbsp;{html.escape(str(r["damage_attack"] or "—"))} &nbsp;·&nbsp; '
                 f'{html.escape(str(r["alignment"] or "—"))}'
                 f'</p></div>'
@@ -440,7 +443,7 @@ def init(app, *, get_cfg, render, db_get, _MONSTERS_DB, _MONSTERS_DIR,
             + stat("Armour Class",     m["armor_class"])
             + stat("Movement",         m["move"])
             + stat("Hit Dice",         m["hit_dice"])
-            + stat("THAC0",            m["thac0"])
+            + (stat("THAC0",           m["thac0"]) if _c.ruleset() != "1e" else "")
             + stat("No. of Attacks",   m["no_of_attacks"])
             + stat("Damage/Attack",    m["damage_attack"])
             + stat("Special Attacks",  m["special_attacks"])

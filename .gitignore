@@ -49,3 +49,15 @@ campaigns/*/images/*.webp
 
 # Generated narration audio (regeneratable via TTS)
 campaigns/*/audio/
+
+# Copyrighted published-module conversions (local personal-use only)
+modules/
+
+# Personal-use rulebook text conversions (copyrighted; owned-copy format-shift, local only)
+global/reference/
+
+# macOS
+.DS_Store
+
+# Third-party fillable character-sheet templates (local use)
+global/sheet_templates/

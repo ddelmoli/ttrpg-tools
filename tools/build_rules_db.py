@@ -16,12 +16,30 @@ BASE_DIR = Path(__file__).parent.parent
 REF_DIR  = BASE_DIR / "global" / "reference"
 DB_PATH  = BASE_DIR / "global" / "rules.db"
 
-SOURCES = [
-    ("phb",  "Player's Handbook",     REF_DIR / "phb.txt"),
-    ("dmg",  "Dungeon Master Guide",  REF_DIR / "dmg.txt"),
-    ("mm",   "Monstrous Manual",      REF_DIR / "monstermanual.txt"),
-    ("ct",   "Player's Option: Combat & Tactics", REF_DIR / "combat_and_tactics.txt"),
-]
+# Known reference files get a short code + friendly label. Any other *.txt in
+# REF_DIR is auto-discovered with its filename stem as the code (so newly added
+# reference conversions are indexed without editing this list).
+_KNOWN = {
+    "phb.txt":                ("phb",  "Player's Handbook"),
+    "dmg.txt":                ("dmg",  "Dungeon Master Guide"),
+    "monstermanual.txt":      ("mm",   "Monster Manual"),
+    "monstermanual2.txt":     ("mm2",  "Monster Manual II"),
+    "fiendfolio.txt":         ("ff",   "Fiend Folio"),
+    "deitiesanddemigods.txt": ("ddg",  "Deities & Demigods"),
+    "combat_and_tactics.txt": ("ct",   "Player's Option: Combat & Tactics"),
+}
+
+
+def _discover_sources():
+    """Return [(code, label, path), ...] for every *.txt in REF_DIR."""
+    sources = []
+    for path in sorted(REF_DIR.glob("*.txt")):
+        code, label = _KNOWN.get(path.name, (path.stem, path.stem.replace("_", " ").title()))
+        sources.append((code, label, path))
+    return sources
+
+
+SOURCES = _discover_sources()
 
 # Cap per chunk so a single result excerpt is digestible
 MAX_CHUNK_CHARS = 2400

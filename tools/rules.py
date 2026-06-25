@@ -11,7 +11,10 @@ RULES_DB = BASE_DIR / "global" / "rules.db"
 SOURCE_LABELS = {
     "phb": "Player's Handbook",
     "dmg": "Dungeon Master Guide",
-    "mm": "Monstrous Manual",
+    "mm": "Monster Manual",
+    "mm2": "Monster Manual II",
+    "ff": "Fiend Folio",
+    "ddg": "Deities & Demigods",
     "ct": "Player's Option: Combat & Tactics",
 }
 

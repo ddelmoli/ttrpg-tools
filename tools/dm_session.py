@@ -624,6 +624,14 @@ _CLAUDE_BIN: str = "claude"
 # interactive sessions.
 _ALLOWED_TOOLS = "mcp__ttrpg__*,Read,Write,Edit,Bash"
 
+# Disable Claude Code's MCP tool-deferral for the DM turn subprocess so the full
+# ttrpg toolset stays loaded upfront. Otherwise a turn can hit a
+# ``deferred_tools_delta`` that removes the tools mid-turn, and the model (esp. a
+# fallback model) stalls — "waiting for tools to reconnect" — instead of
+# ToolSearch-reloading them. Scoped to the subprocess env ONLY, so the parent
+# Claude Code session's own deferral (it has a far larger toolset) is untouched.
+_DM_SUBPROCESS_ENV = {**os.environ, "ENABLE_TOOL_SEARCH": "false"}
+
 # Auto-reset: the resumed ``--resume`` conversation grows monotonically, so a
 # long campaign session drifts past the point where every turn ships 150k+
 # tokens of context (caching hides the price but not the bytes). When the live
@@ -1031,6 +1039,26 @@ def _migrate_legacy_session() -> None:
 _migrate_legacy_session()
 
 
+_FLAG_SUPPORT: dict[str, bool] = {}
+
+
+def _claude_supports_flag(flag: str) -> bool:
+    """Whether the installed ``claude`` CLI advertises ``flag`` in ``--help``.
+
+    Cached. Lets us pass newer-CLI-only flags opportunistically without breaking
+    older CLIs, which abort the whole turn on an unknown option (rc=1)."""
+    if flag not in _FLAG_SUPPORT:
+        try:
+            out = subprocess.run(
+                [_CLAUDE_BIN, "--help"],
+                capture_output=True, text=True, timeout=15,
+            )
+            _FLAG_SUPPORT[flag] = flag in (out.stdout + out.stderr)
+        except (OSError, subprocess.TimeoutExpired):
+            _FLAG_SUPPORT[flag] = False
+    return _FLAG_SUPPORT[flag]
+
+
 def _build_args(message: str, sid: str | None, rehydrate: bool = False) -> list[str]:
     args = [
         _CLAUDE_BIN, "-p", message,
@@ -1040,8 +1068,12 @@ def _build_args(message: str, sid: str | None, rehydrate: bool = False) -> list[
         "--allowedTools", _ALLOWED_TOOLS,
         "--fallback-model", "sonnet",
         "--disable-slash-commands",
-        "--exclude-dynamic-system-prompt-sections",
     ]
+    # Newer-CLI optimization: drop dynamic system-prompt sections to keep the DM
+    # prompt cache-warm. Pass it only when the installed claude advertises it —
+    # older CLIs reject unknown flags and the whole turn dies rc=1.
+    if _claude_supports_flag("--exclude-dynamic-system-prompt-sections"):
+        args.append("--exclude-dynamic-system-prompt-sections")
     # System-prompt addenda, combined into one --append-system-prompt block:
     #   - rehydration note when this turn follows an auto-reset (fresh session,
     #     re-prime from state files and continue the scene seamlessly);
@@ -1209,6 +1241,7 @@ def stream_turn(message: str) -> Iterator[dict]:
         proc = subprocess.Popen(
             args,
             cwd=_REPO_ROOT,
+            env=_DM_SUBPROCESS_ENV,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,

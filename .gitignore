@@ -61,3 +61,6 @@ global/reference/
 
 # Third-party fillable character-sheet templates (local use)
 global/sheet_templates/
+
+# Local agent memory / working notes (not framework)
+memory/

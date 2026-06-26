@@ -30,9 +30,12 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 CLEAN_DIR = BASE / "global" / "sheet_templates" / "clean"
 PAGE3_BLANK = CLEAN_DIR / "character-record-page3.pdf"
+PAGE4_BLANK = CLEAN_DIR / "personal-info-page4.pdf"
 
-# Source scan page index for the front "Character Record" (0-based).
+# Source scan page indices (0-based). Page 4 (the personal-info page) is printed
+# in blue ink and is recoloured to black (see _blue_to_black) before use.
 _SCAN_PAGE3 = 2
+_SCAN_PAGE4 = 3
 
 
 # --- Page-3 field spec -------------------------------------------------------
@@ -172,18 +175,17 @@ _HIT_DICE = {
     "thief": "d6", "rogue": "d6", "assassin": "d6", "bard": "d6",
 }
 
+# --- Page-4 field spec (personal information) --------------------------------
+# Not mapped yet — the page-4 background is recoloured to black and ready for
+# field placement.
+PAGE4_FIELDS: list[tuple[str, tuple[float, float, float, float]]] = []
 
-def build_blank(src_scan_pdf: str | Path, out_path: Path = PAGE3_BLANK,
-                fields=PAGE3_FIELDS, page_index: int = _SCAN_PAGE3) -> Path:
-    """Create a clean fillable blank: the scanned form page as the background
-    plus our own flat AcroForm text fields. Returns the written path."""
-    from pypdf import PdfReader, PdfWriter
+
+def _add_fields_and_write(writer, fields, out_path: Path) -> Path:
+    """Attach flat AcroForm text-field widgets (from a (name, rect) list) to the
+    writer's first page and write the result. Shared by the page builders."""
     from pypdf.generic import (DictionaryObject, NameObject, NumberObject,
         TextStringObject, ArrayObject, BooleanObject, FloatObject)
-
-    reader = PdfReader(str(src_scan_pdf))
-    writer = PdfWriter()
-    writer.add_page(reader.pages[page_index])
     page = writer.pages[0]
     page_ref = page.indirect_reference
 
@@ -232,6 +234,60 @@ def build_blank(src_scan_pdf: str | Path, out_path: Path = PAGE3_BLANK,
     with open(out_path, "wb") as fh:
         writer.write(fh)
     return out_path
+
+
+def build_blank(src_scan_pdf: str | Path, out_path: Path = PAGE3_BLANK,
+                fields=PAGE3_FIELDS, page_index: int = _SCAN_PAGE3) -> Path:
+    """Create a clean fillable blank: the scanned form page as the background
+    plus our own flat AcroForm text fields. Returns the written path."""
+    from pypdf import PdfReader, PdfWriter
+    reader = PdfReader(str(src_scan_pdf))
+    writer = PdfWriter()
+    writer.add_page(reader.pages[page_index])
+    return _add_fields_and_write(writer, fields, out_path)
+
+
+def _blue_to_black(cmyk_image):
+    """Recolour a blue-ink scan to black on white. The folder's page-4 scan is a
+    blue line drawing stored as an (Adobe-inverted) CMYK JPEG. De-invert it, take
+    the red channel (blue ink absorbs red, so it reads dark there while paper
+    reads light), and apply a levels curve to snap the ink to black. Returns an
+    'L' (greyscale) PIL image at the source resolution."""
+    from PIL import ImageChops
+    rgb = ImageChops.invert(cmyk_image).convert("RGB")
+    red = rgb.split()[0]
+    return red.point(lambda v: 0 if v <= 90 else
+                     (255 if v >= 215 else int((v - 90) * 255 / 125)))
+
+
+def _extract_scan_image(src_pdf: str | Path, page_index: int):
+    """Return the first /Image XObject on a source page as a PIL image."""
+    from pypdf import PdfReader
+    from PIL import Image
+    import io as _io
+    page = PdfReader(str(src_pdf)).pages[page_index]
+    xobj = page["/Resources"]["/XObject"].get_object()
+    for obj in xobj.values():
+        o = obj.get_object()
+        if o.get("/Subtype") == "/Image":
+            return Image.open(_io.BytesIO(o.get_data()))
+    raise ValueError(f"no image on page {page_index}")
+
+
+def build_page4_blank(src_scan_pdf: str | Path, out_path: Path = PAGE4_BLANK,
+                      fields=PAGE4_FIELDS) -> Path:
+    """Build the page-4 (personal info) fillable blank: recolour the blue scan to
+    black, embed it as a letter-sized page background, then add the fields. The
+    1700x2200 image embeds at 200dpi -> exactly 612x792pt (US Letter)."""
+    import io as _io
+    from pypdf import PdfReader, PdfWriter
+    black = _blue_to_black(_extract_scan_image(src_scan_pdf, _SCAN_PAGE4))
+    buf = _io.BytesIO()
+    black.convert("RGB").save(buf, format="PDF", resolution=200.0)
+    buf.seek(0)
+    writer = PdfWriter()
+    writer.add_page(PdfReader(buf).pages[0])
+    return _add_fields_and_write(writer, fields, out_path)
 
 
 def _field_values(cfg: dict, key: str) -> dict:

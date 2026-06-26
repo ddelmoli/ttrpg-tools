@@ -301,14 +301,17 @@ def _fill(template: Path, values: dict) -> bytes:
        group that is OFF by default; ``append()`` drops ``/OCProperties``, so
        viewers that render unknown OCGs (Preview/PDFKit) show that hidden layer
        as a ghosted double-image. Cloning keeps the layer's OFF state intact.
-    2. **Strip stale /AP before regenerating.** Some widgets in these templates
+    2. **Strip stale /AP and normalise /DA before regenerating.** Some widgets
        carry a malformed existing appearance (an ``/AP /N`` that resolves to a
-       null object); pypdf's appearance generator reads the old ``/AP`` to
-       inherit formatting and crashes on it. Deleting every widget's ``/AP``
-       first sidesteps that and forces a clean regeneration.
+       null object) that crashes pypdf's appearance generator — deleting every
+       widget's ``/AP`` first forces a clean regeneration. Many fields also ship
+       a broken default appearance, ``//Helvetica 12 Tf`` (double-slash font
+       name + a fixed 12pt size), which renders oversized in the short boxes and
+       triggers font-fallback warnings; resetting every explicit ``/DA`` to the
+       standard ``/Helv 0 Tf`` (auto-fit) makes the text size consistent.
     """
     from pypdf import PdfReader, PdfWriter
-    from pypdf.generic import NameObject
+    from pypdf.generic import NameObject, TextStringObject
     reader = PdfReader(str(template))
     writer = PdfWriter()
     writer.clone_document_from_reader(reader)
@@ -318,21 +321,23 @@ def _fill(template: Path, values: dict) -> bytes:
     merged.update(values)
     merged = {k: _ascii_safe(str(v)) for k, v in merged.items()}
 
-    # Drop every stale appearance stream (fields, their kids, and page widgets)
-    # so the regenerator never trips over a malformed one.
-    def _strip_ap(ref):
+    # Drop stale appearance streams and repair broken default appearances on
+    # every field/widget, so the regenerator starts clean and sizes uniformly.
+    def _sanitize(ref):
         obj = ref.get_object()
         if "/AP" in obj:
             del obj[NameObject("/AP")]
+        if "/DA" in obj:
+            obj[NameObject("/DA")] = TextStringObject("/Helv 0 Tf 0 g")
         for kid in obj.get("/Kids", []):
-            _strip_ap(kid)
+            _sanitize(kid)
 
     acro = writer._root_object.get("/AcroForm")
     for f in (acro.get("/Fields", []) if acro else []):
-        _strip_ap(f)
+        _sanitize(f)
     for page in writer.pages:
         for a in (page.get("/Annots") or []):
-            _strip_ap(a)
+            _sanitize(a)
         # non-text fields and names absent from a page are ignored.
         writer.update_page_form_field_values(page, merged, auto_regenerate=False)
 

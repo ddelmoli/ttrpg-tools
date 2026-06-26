@@ -107,12 +107,12 @@ PAGE3_FIELDS: list[tuple[str, tuple[float, float, float, float]]] = [
     ("cha_react", (273, 474, 287, 483)),
 ]
 
-# Weapons table (bottom of page) — 6 rows. Columns: WEAPONS / MAG.ADJ /
+# Weapons table (bottom of page) — 7 rows. Columns: WEAPONS / MAG.ADJ /
 # SPACE-RANGES / SPEED / the 9-cell WEAPON-ADJUSTMENT-VS-ARMOR-CLASS matrix
 # (AC 10..2) / DAMAGE S-M/L. Row centres and column x-ranges from grid/rule
 # detection. Field names: w{row}_{col} (col = name/space/speed/damage/ac10..ac2).
-_WEAP_ROW_Y = [(308, 316), (297, 305), (286, 294),
-               (275, 283), (264, 272), (253, 261)]
+_WEAP_ROW_Y = [(319, 327), (308, 316), (297, 305), (285, 293),
+               (274, 282), (262, 270), (251, 259)]
 _WEAP_TEXT_COLS = {"name": (72, 185), "space": (223, 287),
                    "speed": (291, 321), "damage": (456, 556)}
 _WEAP_AC_CENTERS = {"ac10": 334, "ac9": 348, "ac8": 362, "ac7": 375, "ac6": 389,
@@ -418,7 +418,7 @@ def _field_values(cfg: dict, key: str) -> dict:
     # Weapons table — name / speed / range / damage (S-M / L), plus the
     # WEAPON-ADJUSTMENT-VS-ARMOR-CLASS matrix (the roll to hit each AC =
     # THAC0 - AC). MAG.ADJ is left for hand-entry.
-    for ri, atk in enumerate((ch.get("attacks") or [])[:6]):
+    for ri, atk in enumerate((ch.get("attacks") or [])[:7]):
         put(f"w{ri}_name", atk.get("name"))
         put(f"w{ri}_speed", atk.get("speed"))
         if atk.get("range"):

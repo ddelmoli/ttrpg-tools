@@ -227,9 +227,17 @@ PAGE4_FIELDS: list[tuple[str, tuple[float, float, float, float]]] = [
 ]
 
 # --- Page-5 field spec (Adventure Record, landscape 792x612pt) ---------------
-# Not mapped yet — the cyan background is recoloured to black and rotated to
-# landscape, ready for field placement.
-PAGE5_FIELDS: list[tuple[str, tuple[float, float, float, float]]] = []
+# A current-state snapshot. Filled in chunks (see _page5_values); positions from
+# grid/rule detection on the rotated black scan. Coverage so far: identity +
+# campaign. Player name / age / location have no campaign data -> hand-entry.
+PAGE5_FIELDS: list[tuple[str, tuple[float, float, float, float]]] = [
+    ("name",      (40, 530, 178, 549)),
+    ("class",     (72, 509, 160, 519)),
+    ("level",     (165, 509, 207, 519)),
+    ("race",      (97, 495, 230, 505)),
+    ("alignment", (137, 481, 265, 491)),
+    ("campaign",  (492, 571, 705, 582)),
+]
 
 
 def _add_fields_and_write(writer, fields, out_path: Path) -> Path:
@@ -501,3 +509,31 @@ def fill_page4(cfg: dict, key: str) -> bytes:
         if sketch is not None:
             stamps.append((0, sketch, PAGE4_SKETCH_RECT))  # single page
     return _cp._fill(PAGE4_BLANK, values, stamps=stamps)
+
+
+def _page5_values(cfg: dict, key: str) -> dict:
+    """Map character data onto the page-5 (Adventure Record) field names."""
+    from tools import char_pdf as _cp
+    ch = _cp._char(cfg, key) or {}
+    v: dict[str, str] = {}
+
+    def put(field, value):
+        if value not in (None, ""):
+            v[field] = str(value)
+
+    put("name", ch.get("label", key))
+    put("class", ch.get("cls"))
+    put("level", ch.get("level"))
+    put("race", (ch.get("race", "") or "").title())
+    put("alignment", ch.get("alignment"))
+    put("campaign", cfg.get("name") or cfg.get("_name"))
+    return v
+
+
+def fill_page5(cfg: dict, key: str) -> bytes:
+    """Fill the page-5 (Adventure Record) blank — a current-state snapshot. The
+    loose SPELLS-MEMORIZED section is left blank: spells are carried by the
+    separate structured spellbook (char_pdf.fill_spellbook), appended when the
+    record is assembled."""
+    from tools import char_pdf as _cp
+    return _cp._fill(PAGE5_BLANK, _page5_values(cfg, key))

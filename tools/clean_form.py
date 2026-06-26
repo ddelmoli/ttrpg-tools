@@ -200,7 +200,7 @@ _HIT_DICE = {
 # empty (invisible-border) text field over a printed write-in line, for
 # hand-entry. The Relations & Followers table is left for hand-entry.
 # Line positions located by horizontal-rule detection on the black scan.
-PAGE4_SKETCH_RECT = (232, 616, 376, 743)   # drawing area below the label
+PAGE4_SKETCH_RECT = (229, 616, 372, 743)   # drawing area below the label
 PAGE4_FIELDS: list[tuple[str, tuple[float, float, float, float]]] = [
     ("parentage",       (115, 595, 290, 606)),
     ("family",          (400, 595, 575, 606)),

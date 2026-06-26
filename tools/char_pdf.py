@@ -491,16 +491,19 @@ def _portrait_path(cfg: dict, key: str) -> Path | None:
     return None
 
 
-def _pen_and_ink(src_path: Path, box=_SKETCH_RECT, dpi: int = 300):
+def _pen_and_ink(src_path: Path, box=_SKETCH_RECT, dpi: int = 300, cover: bool = False):
     """Convert a colour portrait into an OSR-style sepia pen-and-ink sketch sized
     for the Character Sketch box.
 
     Pure-PIL pipeline (no numpy/cv2 in this venv): a colour-dodge pencil base
     (grey dodged by its own inverted blur) for soft graphite shading, multiplied
     by an XDoG ink outline (difference of two Gaussians, hard-thresholded) for
-    crisp linework, then colourised to dark sepia ink on cream paper. The square
-    portrait is fit to the box height with cream side padding, so nothing is
-    cropped or distorted. Returns an RGB PIL image, or None on any failure."""
+    crisp linework, then colourised to dark sepia ink on cream paper.
+
+    Framing: ``cover=False`` (default) fits the portrait to the box height with
+    cream side padding (nothing cropped). ``cover=True`` scales to fill the whole
+    box and centre-crops the overflow — no cream bars, image enlarged to the box
+    edges. Returns an RGB PIL image, or None on any failure."""
     try:
         from PIL import Image, ImageFilter, ImageOps, ImageMath, ImageChops
         me = ImageMath.unsafe_eval  # PIL>=10 renamed eval -> unsafe_eval
@@ -521,14 +524,27 @@ def _pen_and_ink(src_path: Path, box=_SKETCH_RECT, dpi: int = 300):
         outline = sharp.point(lambda v: 255 if v >= 158 else 60).convert("L")
         combined = ImageChops.multiply(sketch, outline)
 
-        # Fit to box height on cream, sepia ink.
         x0, y0, x1, y1 = box
         px_w = int(round((x1 - x0) * dpi / 72))
         px_h = int(round((y1 - y0) * dpi / 72))
+        cream = (247, 241, 226)
+        ink = (40, 30, 20)
+
+        if cover:
+            # Scale to fill the box, then centre-crop to box size (no padding).
+            scale = max(px_w / combined.width, px_h / combined.height)
+            sw = max(1, int(round(combined.width * scale)))
+            sh = max(1, int(round(combined.height * scale)))
+            s = combined.resize((sw, sh), Image.LANCZOS)
+            left = (sw - px_w) // 2
+            top = (sh - px_h) // 2
+            s = s.crop((left, top, left + px_w, top + px_h))
+            return ImageOps.colorize(s.convert("L"), black=ink, white=cream).convert("RGB")
+
+        # Default: fit to box height, cream side padding.
         scale = px_h / combined.height
         s = combined.resize((max(1, int(combined.width * scale)), px_h), Image.LANCZOS)
-        cream = (247, 241, 226)
-        s = ImageOps.colorize(s.convert("L"), black=(40, 30, 20), white=cream).convert("RGB")
+        s = ImageOps.colorize(s.convert("L"), black=ink, white=cream).convert("RGB")
         canvas = Image.new("RGB", (px_w, px_h), cream)
         canvas.paste(s, ((px_w - s.width) // 2, 0))
         return canvas

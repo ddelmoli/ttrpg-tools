@@ -431,7 +431,7 @@ def fill_page4(cfg: dict, key: str) -> bytes:
     stamps = []
     portrait = _cp._portrait_path(cfg, key)
     if portrait:
-        sketch = _cp._pen_and_ink(portrait, box=PAGE4_SKETCH_RECT)
+        sketch = _cp._pen_and_ink(portrait, box=PAGE4_SKETCH_RECT, cover=True)
         if sketch is not None:
             stamps.append((0, sketch, PAGE4_SKETCH_RECT))  # single page
     return _cp._fill(PAGE4_BLANK, values, stamps=stamps)

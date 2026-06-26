@@ -40,11 +40,16 @@ _SCAN_PAGE3 = 2
 # form's printed write-in line; height ~13pt gives room for the text. Verified
 # against the scan in poppler + PDFKit.
 #
-# COVERAGE: identity / header block (verified). The dense derived-ability grid,
-# saving-throw adjustments, movement, vision/resistances/psionics, combat
-# adjustments, weapons-of-proficiency lines and the weapons table are not yet
-# mapped — see module notes / the build-out plan.
+# COVERAGE: identity/header block + the "high-value" mechanical fields (ability
+# scores, HP block, normal movement) — all verified in poppler + PDFKit. NOTE:
+# this 1e form has NO dedicated Armour Class box and NO base saving-throw table
+# (it is matrix-oriented: to-hit-vs-AC columns live in the weapons table), so
+# "AC" and "saves" do not exist as fields here. Still unmapped (hand-entry for
+# now): the derived-ability micro-grid, saving-throw *adjustments*, encumbered
+# movement rates, vision/resistances/psionics, combat adjustments, weapons-of-
+# proficiency lines, and the weapons table.
 PAGE3_FIELDS: list[tuple[str, tuple[float, float, float, float]]] = [
+    # Identity / header
     ("player_name",     (58, 718, 178, 731)),
     ("campaign",        (452, 717, 571, 730)),
     ("character_name",  (70, 667, 298, 683)),
@@ -55,7 +60,30 @@ PAGE3_FIELDS: list[tuple[str, tuple[float, float, float, float]]] = [
     ("alignment",       (132, 624, 291, 637)),
     ("religion",        (368, 623, 558, 636)),
     ("patron_deity",    (138, 610, 298, 623)),
+    # Ability scores — the square boxes left of the S/I/W/D/C/CH letters
+    # (box column x 68.8-85.7, located by edge detection).
+    ("str",             (69, 578, 86, 590)),
+    ("int",             (69, 558, 86, 570)),
+    ("wis",             (69, 537, 86, 549)),
+    ("dex",             (69, 516, 86, 528)),
+    ("con",             (69, 495, 86, 507)),
+    ("cha",             (69, 475, 86, 487)),
+    # Hit points block (bottom of page)
+    ("hit_points",      (68, 217, 110, 228)),   # total, in the trapezoid box
+    ("const_adj",       (128, 217, 178, 228)),  # CON hp adjustment
+    ("hit_die",         (165, 217, 200, 228)),  # hit die type, in the "( )"
+    ("hp_lvl1",         (284, 218, 301, 229)),  # HP gained at level 1
+    # Movement
+    ("move_normal",     (522, 570, 563, 581)),
 ]
+
+# 1e hit die by class (the die type printed in the HIT DIE TYPE box).
+_HIT_DICE = {
+    "fighter": "d10", "paladin": "d10", "ranger": "d8",
+    "cleric": "d8", "druid": "d8", "priest": "d8",
+    "magic-user": "d4", "mage": "d4", "wizard": "d4", "illusionist": "d4",
+    "thief": "d6", "rogue": "d6", "assassin": "d6", "bard": "d6",
+}
 
 
 def build_blank(src_scan_pdf: str | Path, out_path: Path = PAGE3_BLANK,
@@ -121,8 +149,11 @@ def build_blank(src_scan_pdf: str | Path, out_path: Path = PAGE3_BLANK,
 
 def _field_values(cfg: dict, key: str) -> dict:
     """Map campaign character data onto the clean page-3 field names."""
-    import char_pdf as _cp
+    import _campaign as _c
+    from tools import char_pdf as _cp
     ch = _cp._char(cfg, key) or {}
+    state = _c.load_state(cfg).get("characters", {}).get(key, {})
+    ab = ch.get("ability_scores") or {}
     v: dict[str, str] = {}
 
     def put(field, value):
@@ -136,8 +167,9 @@ def _field_values(cfg: dict, key: str) -> dict:
     put("alignment", ch.get("alignment"))
     put("campaign", cfg.get("name") or cfg.get("_name"))
 
-    # Religion / patron deity for priestly classes (reuse char_pdf's deity scan).
     cls_l = (ch.get("cls", "") or "").strip().lower()
+
+    # Religion / patron deity for priestly classes (reuse char_pdf's deity scan).
     if cls_l in _cp._PRIEST_PATRON_CLASSES:
         bg = (ch.get("deity") or ch.get("background") or "").lower()
         for token, (church, _sym) in _cp._DEITY_MAP.items():
@@ -145,11 +177,30 @@ def _field_values(cfg: dict, key: str) -> dict:
                 put("religion", _cp._deity_name(token))
                 put("patron_deity", _cp._deity_name(token))
                 break
+
+    # Ability scores
+    for k in ("str", "int", "wis", "dex", "con", "cha"):
+        put(k, ab.get(k))
+
+    # Hit points
+    hp = state.get("hp", ch.get("hp_max"))
+    put("hit_points", hp)
+    level = ch.get("level")
+    if level == 1:                       # at level 1, total HP == HP gained that level
+        put("hp_lvl1", hp)
+    con_data = _cp._ability_derived("constitution", ab.get("con"))
+    hp_adj = con_data.get("hp_adj")
+    if hp_adj not in (None, "", "—", "Normal", "0", 0):
+        put("const_adj", hp_adj)
+    put("hit_die", _HIT_DICE.get(cls_l))
+
+    # Movement (base / normal)
+    put("move_normal", ch.get("movement", "12\""))
     return v
 
 
 def fill(cfg: dict, key: str) -> bytes:
     """Fill the stored clean page-3 blank from character data. Reuses
     char_pdf._fill (clone + bake appearances, poppler/PDFKit safe)."""
-    import char_pdf as _cp
+    from tools import char_pdf as _cp
     return _cp._fill(PAGE3_BLANK, _field_values(cfg, key))

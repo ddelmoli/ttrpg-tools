@@ -52,6 +52,60 @@ def _save_value(saves: list, save_type: str):
     return None
 
 
+# Page-1 derived ability attributes: (template field, ability_scores.data key)
+# per ability. The field names are offset from the printed labels, so they were
+# verified against a field-position dump of the template. Values come from
+# 2e.db; the 1e and 2e ability tables are effectively identical for these
+# derived attributes, so they're accurate for 1e campaigns too. Boxes with no
+# 2e datum — the STR exceptional-% box, the INT minimum-spells column, and the
+# 1e-only resurrection counts — are left blank.
+_AB_FULL = {"str": "strength", "int": "intelligence", "wis": "wisdom",
+            "dex": "dexterity", "con": "constitution", "cha": "charisma"}
+_ABILITY_DERIVED = {
+    "str": [("Adj", "hit_prob"), ("Damg", "dmg_adj"), ("Allowed", "weight_allow"),
+            ("Doors", "open_doors"), ("Bend", "bend_bars")],
+    "int": [("Languages", "languages"), ("Know Spell", "chance_learn"),
+            ("SpellsLevel_2", "max_spells")],
+    "wis": [("Mental Save", "magic_def_adj"), ("Spell Failure", "spell_fail")],
+    "dex": [("Adjustment", "reaction_adj"), ("Adjustment_2", "missile_adj"),
+            ("Adjustment_3", "defensive_adj")],
+    "con": [("AdjLevel", "hp_adj"), ("System", "sys_shock"), ("Survival", "res_surv")],
+    "cha": [("of Henchmen", "max_henchmen"), ("fill_145", "loyalty"),
+            ("Adjustment_4", "reaction_adj")],
+}
+
+
+def _ability_derived(ability_full: str, score) -> dict:
+    """Derived-attribute dict for an ability at a given score, from 2e.db's
+    ability_scores table. Matches an exact score key first, then a range key
+    like '4-5'. Returns {} when unavailable."""
+    if not _2E_DB.exists() or score in (None, ""):
+        return {}
+    import sqlite3, json, re
+    try:
+        s = int(score)
+    except (TypeError, ValueError):
+        return {}
+    try:
+        conn = sqlite3.connect(_2E_DB)
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT score, data FROM ability_scores WHERE ability = ?",
+            (ability_full,)).fetchall()
+        conn.close()
+    except Exception:
+        return {}
+    ranged = None
+    for r in rows:
+        key = str(r["score"])
+        if key == str(s):
+            return json.loads(r["data"])
+        m = re.match(r"^(\d+)-(\d+)$", key)
+        if m and int(m.group(1)) <= s <= int(m.group(2)):
+            ranged = r["data"]
+    return json.loads(ranged) if ranged else {}
+
+
 def _character_field_values(cfg: dict, key: str) -> dict:
     ch = _char(cfg, key) or {}
     state = _c.load_state(cfg).get("characters", {}).get(key, {})
@@ -74,6 +128,15 @@ def _character_field_values(cfg: dict, key: str) -> dict:
     # Abilities
     for k, field in _ABIL.items():
         put(field, ab.get(k))
+
+    # Derived ability attributes from the rules tables (bend bars, open doors,
+    # hit/damage adj, system shock, bonus spells/henchmen, etc.).
+    for ab_short, fields in _ABILITY_DERIVED.items():
+        data = _ability_derived(_AB_FULL[ab_short], ab.get(ab_short))
+        for field, dkey in fields:
+            val = data.get(dkey)
+            if val not in (None, "", "—"):
+                put(field, val)
 
     # Combat
     put("THAC0", ch.get("thac0"))

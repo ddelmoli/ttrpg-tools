@@ -318,7 +318,9 @@ def _character_field_values(cfg: dict, key: str) -> dict:
             put(field, f"{pct}%")
 
     # Special abilities (numbered lines under "SPECIAL ABILITIES")
-    sa_fields = ["1_8", "2_8", "3_11", "4_4", "5_8",
+    # Left column top-to-bottom (the first line's field is oddly named
+    # "SPECIAL ABILITIES"), then the right column.
+    sa_fields = ["SPECIAL ABILITIES", "1_8", "2_8", "3_11", "4_4", "5_8",
                  "1_9", "2_9", "3_12", "4_5", "5_9", "6"]
     for field, line in zip(sa_fields, ch.get("natural_abilities") or []):
         put(field, line)

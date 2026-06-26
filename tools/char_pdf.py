@@ -491,7 +491,8 @@ def _portrait_path(cfg: dict, key: str) -> Path | None:
     return None
 
 
-def _pen_and_ink(src_path: Path, box=_SKETCH_RECT, dpi: int = 300, cover: bool = False):
+def _pen_and_ink(src_path: Path, box=_SKETCH_RECT, dpi: int = 300,
+                 cover: bool = False, crop_anchor: float = 0.5):
     """Convert a colour portrait into an OSR-style sepia pen-and-ink sketch sized
     for the Character Sketch box.
 
@@ -502,8 +503,11 @@ def _pen_and_ink(src_path: Path, box=_SKETCH_RECT, dpi: int = 300, cover: bool =
 
     Framing: ``cover=False`` (default) fits the portrait to the box height with
     cream side padding (nothing cropped). ``cover=True`` scales to fill the whole
-    box and centre-crops the overflow — no cream bars, image enlarged to the box
-    edges. Returns an RGB PIL image, or None on any failure."""
+    box and crops the overflow — no cream bars, image enlarged to the box edges.
+    ``crop_anchor`` sets the vertical crop position (0 = keep the top, 0.5 =
+    centre, 1 = keep the bottom); use a low value for head-and-shoulders
+    portraits so the crop trims background from the bottom, not faces. Returns an
+    RGB PIL image, or None on any failure."""
     try:
         from PIL import Image, ImageFilter, ImageOps, ImageMath, ImageChops
         me = ImageMath.unsafe_eval  # PIL>=10 renamed eval -> unsafe_eval
@@ -537,7 +541,7 @@ def _pen_and_ink(src_path: Path, box=_SKETCH_RECT, dpi: int = 300, cover: bool =
             sh = max(1, int(round(combined.height * scale)))
             s = combined.resize((sw, sh), Image.LANCZOS)
             left = (sw - px_w) // 2
-            top = (sh - px_h) // 2
+            top = int(round((sh - px_h) * max(0.0, min(1.0, crop_anchor))))
             s = s.crop((left, top, left + px_w, top + px_h))
             return ImageOps.colorize(s.convert("L"), black=ink, white=cream).convert("RGB")
 

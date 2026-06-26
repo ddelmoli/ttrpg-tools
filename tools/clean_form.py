@@ -181,7 +181,7 @@ _HIT_DICE = {
 # empty (invisible-border) text field over a printed write-in line, for
 # hand-entry. The Relations & Followers table is left for hand-entry.
 # Line positions located by horizontal-rule detection on the black scan.
-PAGE4_SKETCH_RECT = (232, 617, 376, 726)   # inside the decorative frame
+PAGE4_SKETCH_RECT = (232, 616, 376, 743)   # drawing area below the label
 PAGE4_FIELDS: list[tuple[str, tuple[float, float, float, float]]] = [
     ("parentage",       (115, 595, 290, 606)),
     ("family",          (400, 595, 575, 606)),
@@ -431,7 +431,8 @@ def fill_page4(cfg: dict, key: str) -> bytes:
     stamps = []
     portrait = _cp._portrait_path(cfg, key)
     if portrait:
-        sketch = _cp._pen_and_ink(portrait, box=PAGE4_SKETCH_RECT, cover=True)
+        sketch = _cp._pen_and_ink(portrait, box=PAGE4_SKETCH_RECT, cover=True,
+                                  crop_anchor=0.25)   # keep faces, trim bottom
         if sketch is not None:
             stamps.append((0, sketch, PAGE4_SKETCH_RECT))  # single page
     return _cp._fill(PAGE4_BLANK, values, stamps=stamps)

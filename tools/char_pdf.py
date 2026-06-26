@@ -12,11 +12,13 @@ import io
 from pathlib import Path
 
 import _campaign as _c
+from tools import item_weights as _iw
 
 BASE = Path(__file__).parent.parent
 TEMPLATES = BASE / "global" / "sheet_templates"
 CHAR_TEMPLATE = TEMPLATES / "character-fillable.pdf"
 SPELLBOOK_TEMPLATE = TEMPLATES / "spellbook-fillable.pdf"
+_1E_DB = BASE / "global" / "1e.db"
 
 _ABIL = {"str": "STR", "int": "INT", "wis": "WIS", "dex": "DEX",
          "con": "CON", "cha": "CHA"}
@@ -39,6 +41,83 @@ _EQUIP_ITEM_FIELDS = (
     + [f"ItemRow{i}_2" for i in range(2, 18)]   # ItemRow2_2 .. ItemRow17_2
     + [f"ItemRow{i}" for i in range(18, 25)]     # ItemRow18 .. ItemRow24
 )
+# The EQUIPMENT "Weight" column (x=226) is a clean WeightRow1..WeightRow24 series,
+# each box sharing the row of the item field above (verified by y-alignment in a
+# field-position dump). So inventory[i] -> WeightRow{i+1}.
+_EQUIP_WEIGHT_FIELDS = [f"WeightRow{i}" for i in range(1, 25)]
+
+# WEALTH "Carried" column, top to bottom (pp/gp/ep/sp/cp). The field names are
+# the offset-gremlin pattern (the platinum box is 'Carried', the rest are
+# 'undefined_*' / 'JEWELRY') — verified against a discovery render. The "Stored"
+# column (fields literally named Platinum/Gold/Electrum/Silver/Copper) is left
+# blank; the party tracks one shared purse, not a per-character stash.
+_COIN_CARRIED_FIELDS = {
+    "pp": "Carried", "gp": "undefined_17", "ep": "undefined_18",
+    "sp": "undefined_19", "cp": "JEWELRY",
+}
+# Weight totals down the right of the equipment table, plus the wealth subtotal.
+_F_TOTAL_EQUIP = "WeightTotal Equipment Weight"
+_F_TOTAL_WEALTH = "WeightTotal Wealth Weight"
+_F_TOTAL_ALL = "WeightTotal Weight"
+_F_WEALTH_WEIGHT = "Total Wealth Weight"   # wealth-section subtotal box
+# EXPERIENCE — primary class column ("Class:"/"Level:" header lines aren't
+# fillable). 'Gained' = total XP earned, 'Level' = XP needed for the next level.
+_F_XP_TOTAL = "Gained"
+_F_XP_NEXT = "Level"
+# PERSONAL INFORMATION — patron / church / holy symbol for priestly classes.
+_F_PATRON = "PatronMatron"
+_F_CHURCH = "ChurchGuildOrderSchool"
+_F_HOLY_SYMBOL = "Holy Symbol"
+
+# Greyhawk deities a priest's background might name -> (church label, holy
+# symbol). Matched case-insensitively on the key token in the background prose;
+# first match wins. Used only for cleric/druid/priest/paladin characters with no
+# structured deity field, so it degrades to blank when nothing matches. There is
+# no local greyhawk.db to query, so these symbols are curated from canon.
+_DEITY_MAP = {
+    "cuthbert":    ("Church of St. Cuthbert", "Starburst (or cudgel)"),
+    "pelor":       ("Church of Pelor", "Sun face"),
+    "ehlonna":     ("Grove of Ehlonna", "Unicorn horn"),
+    "heironeous":  ("Church of Heironeous", "Lightning bolt"),
+    "trithereon":  ("Cult of Trithereon", "Rune of pursuit"),
+    "pholtus":     ("Church of Pholtus", "Sun and crescent moon"),
+    "rao":         ("Church of Rao", "White heart"),
+    "obad-hai":    ("Circle of Obad-Hai", "Oak leaf and acorn"),
+    "boccob":      ("Church of Boccob", "Eye within a pentagram"),
+}
+_PRIEST_PATRON_CLASSES = {"cleric", "druid", "priest", "paladin"}
+
+
+def _deity_name(token: str) -> str:
+    """Display name for a matched deity token. 'cuthbert' -> 'St. Cuthbert'."""
+    pretty = {"cuthbert": "St. Cuthbert", "obad-hai": "Obad-Hai"}
+    return pretty.get(token, token.title())
+
+
+def _fmt_weight(lb: float) -> str:
+    """Pounds for a sheet box: '' for <= 0, integer when whole, else one dp."""
+    if not lb or lb <= 0:
+        return ""
+    return str(int(lb)) if float(lb).is_integer() else f"{lb:.1f}"
+
+
+def _next_level_xp(cls: str, level) -> int | None:
+    """XP required for (level + 1) in 1e.db's class_levels_1e, or None. The
+    campaign is 1st Edition, so thresholds come from the 1e table, not 2e."""
+    if not _1E_DB.exists() or not cls or not level:
+        return None
+    import sqlite3
+    try:
+        conn = sqlite3.connect(_1E_DB)
+        row = conn.execute(
+            "SELECT xp_required FROM class_levels_1e "
+            "WHERE class_name = ? COLLATE NOCASE AND level = ?",
+            (cls.strip(), int(level) + 1),
+        ).fetchone()
+        conn.close()
+        return int(row[0]) if row else None
+    except Exception:
+        return None
 
 
 def _char(cfg: dict, key: str) -> dict | None:
@@ -328,6 +407,56 @@ def _character_field_values(cfg: dict, key: str) -> dict:
     # Equipment carried — fill the left-side Item column top to bottom.
     for field, item in zip(_EQUIP_ITEM_FIELDS, ch.get("inventory") or []):
         put(field, item)
+
+    # ---- Page 2 ----------------------------------------------------------
+    full_state = _c.load_state(cfg)
+
+    # Equipment Weight column + Total Equipment Weight. Resolve each inventory
+    # line through the shared item-weight system (so the sheet matches the
+    # in-play encumbrance tool); the rows sum to the printed total.
+    inventory = ch.get("inventory") or []
+    equip_total = 0.0
+    for field, raw in zip(_EQUIP_WEIGHT_FIELDS, inventory):
+        base, qty = _iw.split_inventory_qty(str(raw))
+        lb = _iw.resolve_weight(base)["lb"] * qty
+        equip_total += lb
+        put(field, _fmt_weight(lb))
+    put(_F_TOTAL_EQUIP, _fmt_weight(equip_total))
+
+    # Wealth — the party shares one coin pool (state['coin']); mirror it onto
+    # the sheet's Carried column. Only positive denominations render, so zero
+    # rows and any transient negative (debt) value stay blank.
+    coin = full_state.get("coin") or {}
+    coin_count = 0
+    for denom, field in _COIN_CARRIED_FIELDS.items():
+        n = coin.get(denom)
+        if isinstance(n, (int, float)) and n > 0:
+            put(field, int(n))
+            coin_count += int(n)
+    # Coins weigh 10 to the pound (1e and 2e alike).
+    wealth_weight = coin_count / 10.0
+    if coin_count:
+        put(_F_WEALTH_WEIGHT, _fmt_weight(wealth_weight))
+        put(_F_TOTAL_WEALTH, _fmt_weight(wealth_weight))
+    put(_F_TOTAL_ALL, _fmt_weight(equip_total + wealth_weight))
+
+    # Experience — total XP earned and the next-level threshold (1e table).
+    xp = state.get("xp")
+    if xp is not None:
+        put(_F_XP_TOTAL, int(xp))
+    nxt = _next_level_xp(ch.get("cls", ""), ch.get("level"))
+    put(_F_XP_NEXT, nxt)
+
+    # Personal information — patron / church / holy symbol for priestly classes,
+    # derived from a deity named in the background (no structured deity field).
+    if cls_l in _PRIEST_PATRON_CLASSES:
+        bg = (ch.get("deity") or ch.get("background") or "").lower()
+        for token, (church, symbol) in _DEITY_MAP.items():
+            if token in bg:
+                put(_F_PATRON, _deity_name(token))
+                put(_F_CHURCH, church)
+                put(_F_HOLY_SYMBOL, symbol)
+                break
 
     return v
 

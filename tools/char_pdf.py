@@ -45,6 +45,19 @@ def _char(cfg: dict, key: str) -> dict | None:
     return cfg.get("characters", {}).get(key) or cfg.get("npcs", {}).get(key)
 
 
+_ASCII_MAP = {"’": "'", "‘": "'", "“": '"', "”": '"',
+              "—": "-", "–": "-", "…": "...", " ": " "}
+
+
+def _ascii_safe(s: str) -> str:
+    """Normalise typographic punctuation to ASCII. The form fields render with
+    Helvetica/standard encoding, which corrupts curly quotes, en/em dashes, and
+    ellipses; map them to safe equivalents before filling."""
+    for bad, good in _ASCII_MAP.items():
+        s = s.replace(bad, good)
+    return s
+
+
 def _save_value(saves: list, save_type: str):
     for s in saves or []:
         if s.get("type") == save_type:
@@ -73,6 +86,16 @@ _ABILITY_DERIVED = {
     "cha": [("of Henchmen", "max_henchmen"), ("fill_145", "loyalty"),
             ("Adjustment_4", "reaction_adj")],
 }
+
+# Spells Usable Per Day grid — primary caster row (row 1), one box per level.
+_SPELL_SLOT_FIELDS = {
+    1: "1stlevelspell1", 2: "2ndlevelspell1", 3: "3rdlevelspell1",
+    4: "4thlevelspell1", 5: "5thlevelspell1", 6: "6thlevelspell1",
+    7: "7thlevelspell1", 8: "8thlevelspell1", 9: "9thlevelspell1",
+}
+# Priest bonus spells (WIS) accumulate from score 13 upward; per-level boxes.
+_PRIEST_CLASSES = {"cleric", "druid", "priest", "paladin"}
+_BONUS_SPELL_FIELDS = {"1st": "Bonuses", "2nd": "2nd", "3rd": "3rd", "4th": "4th"}
 
 
 def _ability_derived(ability_full: str, score) -> dict:
@@ -135,8 +158,37 @@ def _character_field_values(cfg: dict, key: str) -> dict:
         data = _ability_derived(_AB_FULL[ab_short], ab.get(ab_short))
         for field, dkey in fields:
             val = data.get(dkey)
-            if val not in (None, "", "—"):
+            # "—" / "Normal" both mean "no adjustment" — leave those boxes blank.
+            if val not in (None, "", "—", "Normal"):
                 put(field, val)
+
+    import re
+
+    # Spells Usable Per Day — primary caster row, from the slot table.
+    slots = ch.get("spell_slots") or {}
+    if slots:
+        put("Spelltype1", ch.get("cls", ""))
+        for lvl, field in _SPELL_SLOT_FIELDS.items():
+            put(field, slots.get(str(lvl)))
+
+    # Senses / Vision — infravision range pulled from natural abilities.
+    for na in ch.get("natural_abilities") or []:
+        m = re.search(r"[Ii]nfravision\s+(\d+)", na)
+        if m:
+            put("undefined_14", f"{m.group(1)} ft")
+            break
+
+    # Priest bonus spells (WIS) — cumulative from score 13 up, priests only.
+    if (ch.get("cls", "") or "").strip().lower() in _PRIEST_CLASSES and ab.get("wis"):
+        counts: dict[str, int] = {}
+        for t in range(13, int(ab["wis"]) + 1):
+            bs = _ability_derived("wisdom", t).get("bonus_spells", "")
+            if bs and bs != "—":
+                for tok in re.findall(r"\d(?:st|nd|rd|th)", bs):
+                    counts[tok] = counts.get(tok, 0) + 1
+        for lvl, field in _BONUS_SPELL_FIELDS.items():
+            if counts.get(lvl):
+                put(field, counts[lvl])
 
     # Combat
     put("THAC0", ch.get("thac0"))
@@ -215,6 +267,7 @@ def _fill(template: Path, values: dict) -> bytes:
     all_fields = reader.get_fields() or {}
     merged = {n: "" for n, f in all_fields.items() if f.get("/FT") == "/Tx"}
     merged.update(values)
+    merged = {k: _ascii_safe(str(v)) for k, v in merged.items()}
 
     # Drop every stale appearance stream (fields, their kids, and page widgets)
     # so the regenerator never trips over a malformed one.

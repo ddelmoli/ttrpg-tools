@@ -79,20 +79,22 @@ PAGE3_FIELDS: list[tuple[str, tuple[float, float, float, float]]] = [
     # to the RIGHT of each label. STR has a leading "exceptional %" box (for
     # 18/xx strength) before its first label. Located from per-row high-zoom
     # reads and verified with markers.
-    ("str_exc",   (103, 581, 119, 590)),   # exceptional-strength percentile
-    ("str_hit",   (144, 581, 160, 590)), ("str_dam",  (187, 581, 203, 590)),
-    ("str_wt",    (224, 581, 252, 590)), ("str_door", (273, 581, 289, 590)),
-    ("str_bend",  (295, 581, 311, 590)),
-    ("int_lang",  (142, 564, 158, 573)), ("int_know", (185, 564, 201, 573)),
-    ("int_min",   (231, 564, 259, 573)), ("int_max",  (292, 564, 308, 573)),
-    ("wis_matk",  (144, 547, 160, 556)), ("wis_bonus",(188, 547, 204, 556)),
-    ("wis_fail",  (288, 547, 304, 556)),
-    ("dex_react", (157, 516, 173, 525)), ("dex_miss", (224, 516, 240, 525)),
-    ("dex_def",   (287, 516, 303, 525)),
-    ("con_hp",    (144, 499, 160, 508)), ("con_shock",(194, 499, 210, 508)),
-    ("con_resurv",(244, 499, 260, 508)), ("con_restime",(295, 499, 311, 508)),
-    ("cha_hench", (154, 481, 170, 490)), ("cha_loyal",(220, 481, 236, 490)),
-    ("cha_react", (290, 481, 306, 490)),
+    # Coordinates from empty-cell detection over the scan (column-darkness runs),
+    # not estimates — each box centred on its detected value cell.
+    ("str_exc",   (107, 582, 121, 591)),   # exceptional-strength percentile
+    ("str_hit",   (140, 582, 154, 591)), ("str_dam",  (174, 582, 188, 591)),
+    ("str_wt",    (215, 582, 229, 591)), ("str_door", (259, 582, 273, 591)),
+    ("str_bend",  (294, 582, 308, 591)),
+    ("int_lang",  (129, 560, 143, 569)), ("int_know", (173, 560, 187, 569)),
+    ("int_min",   (232, 560, 246, 569)), ("int_max",  (293, 560, 307, 569)),
+    ("wis_matk",  (136, 539, 150, 548)), ("wis_bonus",(181, 539, 195, 548)),
+    ("wis_fail",  (287, 539, 301, 548)),
+    ("dex_react", (153, 517, 167, 526)), ("dex_miss", (224, 517, 238, 526)),
+    ("dex_def",   (281, 517, 295, 526)),
+    ("con_hp",    (140, 496, 154, 505)), ("con_shock",(183, 496, 197, 505)),
+    ("con_resurv",(235, 496, 249, 505)), ("con_restime",(294, 496, 308, 505)),
+    ("cha_hench", (150, 474, 164, 483)), ("cha_loyal",(199, 474, 213, 483)),
+    ("cha_react", (273, 474, 287, 483)),
 ]
 
 # Derived-attribute field -> (ability_full, 2e.db data key). Maps each box in

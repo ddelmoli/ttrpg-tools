@@ -69,9 +69,9 @@ PAGE3_FIELDS: list[tuple[str, tuple[float, float, float, float]]] = [
     ("con",             (69, 495, 86, 507)),
     ("cha",             (69, 475, 86, 487)),
     # Hit points block (bottom of page)
-    ("hit_points",      (68, 217, 110, 228)),   # total, in the trapezoid box
-    ("const_adj",       (128, 217, 178, 228)),  # CON hp adjustment
-    ("hit_die",         (176, 217, 200, 228)),  # hit die type, between the "( )"
+    ("hit_points",      (74, 217, 116, 228)),   # total, in the trapezoid box
+    ("const_adj",       (128, 221, 178, 232)),  # CON hp adjustment
+    ("hit_die",         (176, 221, 200, 232)),  # hit die type, between the "( )"
     ("hp_lvl1",         (284, 218, 301, 229)),  # HP gained at level 1
     # Movement
     ("move_normal",     (522, 570, 563, 581)),

@@ -101,8 +101,7 @@ _DERIVED_FIELDS = {
     "str_hit": ("strength", "hit_prob"), "str_dam": ("strength", "dmg_adj"),
     "str_wt": ("strength", "weight_allow"), "str_door": ("strength", "open_doors"),
     "str_bend": ("strength", "bend_bars"),
-    "int_lang": ("intelligence", "languages"), "int_know": ("intelligence", "chance_learn"),
-    "int_max": ("intelligence", "max_spells"),   # int_min has no 2e datum
+    # int_* come from the 1e tables (see _int_1e_magic / _INT_1E_LANGUAGES).
     "wis_matk": ("wisdom", "magic_def_adj"), "wis_bonus": ("wisdom", "bonus_spells"),
     "wis_fail": ("wisdom", "spell_fail"),
     "dex_react": ("dexterity", "reaction_adj"), "dex_miss": ("dexterity", "missile_adj"),
@@ -111,7 +110,39 @@ _DERIVED_FIELDS = {
     "con_resurv": ("constitution", "res_surv"),  # con_restime is 1e-only
     "cha_hench": ("charisma", "max_henchmen"), "cha_loyal": ("charisma", "loyalty"),
     "cha_react": ("charisma", "reaction_adj"),
+    # NOTE: int_lang/int_know/int_max are filled from the 1e tables below, NOT
+    # from here — 2e dropped the minimum-spells column and differs on chance-to-
+    # know at high INT, so on a 1e form the 2e values would be wrong.
 }
+
+# AD&D 1e PHB Intelligence Table I — additional languages by exact score.
+_INT_1E_LANGUAGES = {3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 1, 9: 1, 10: 2, 11: 2,
+                     12: 3, 13: 3, 14: 4, 15: 4, 16: 5, 17: 6, 18: 7}
+
+
+def _int_1e_magic(score) -> tuple | None:
+    """AD&D 1e PHB Intelligence Table II (magic-user ability) -> (chance to
+    know, min spells/level, max spells/level), or None for INT < 9 (below the
+    magic-user minimum). Keyed by the table's score ranges."""
+    try:
+        s = int(score)
+    except (TypeError, ValueError):
+        return None
+    if s <= 8:
+        return None
+    if s == 9:
+        return ("35%", "4", "6")
+    if s <= 12:
+        return ("45%", "5", "7")
+    if s <= 14:
+        return ("55%", "6", "9")
+    if s <= 16:
+        return ("65%", "7", "11")
+    if s == 17:
+        return ("75%", "8", "14")
+    if s == 18:
+        return ("85%", "9", "18")
+    return ("95%", "10", "All")    # 19 or more
 
 # 1e hit die by class (the die type printed in the HIT DIE TYPE box).
 _HIT_DICE = {
@@ -241,6 +272,23 @@ def _field_values(cfg: dict, key: str) -> dict:
         val = data.get(dkey)
         if val not in (None, "", "—", "Normal"):
             put(field, val)
+
+    # Intelligence — sourced from the 1e PHB tables (this is a 1e form). Table I
+    # gives additional languages; Table II gives chance-to-know / min / max
+    # spells per level (min is 1e-only; 2e dropped it).
+    int_score = ab.get("int")
+    if int_score not in (None, ""):
+        try:
+            lang = _INT_1E_LANGUAGES.get(int(int_score))
+            if lang is not None:
+                put("int_lang", lang)
+        except (TypeError, ValueError):
+            pass
+        magic = _int_1e_magic(int_score)
+        if magic:
+            put("int_know", magic[0])
+            put("int_min", magic[1])
+            put("int_max", magic[2])
     return v
 
 

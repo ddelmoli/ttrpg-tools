@@ -176,9 +176,33 @@ _HIT_DICE = {
 }
 
 # --- Page-4 field spec (personal information) --------------------------------
-# Not mapped yet — the page-4 background is recoloured to black and ready for
-# field placement.
-PAGE4_FIELDS: list[tuple[str, tuple[float, float, float, float]]] = []
+# Data-driven: the Character Sketch box gets the ink portrait (stamped, see
+# fill_page4) and PATRON is auto-filled for priests. Everything else is an
+# empty (invisible-border) text field over a printed write-in line, for
+# hand-entry. The Relations & Followers table is left for hand-entry.
+# Line positions located by horizontal-rule detection on the black scan.
+PAGE4_SKETCH_RECT = (232, 617, 376, 726)   # inside the decorative frame
+PAGE4_FIELDS: list[tuple[str, tuple[float, float, float, float]]] = [
+    ("parentage",       (115, 595, 290, 606)),
+    ("family",          (400, 595, 575, 606)),
+    ("family_history1", (181, 580, 575, 591)),
+    ("family_history2", (78, 566, 575, 577)),
+    ("family_history3", (78, 553, 575, 564)),
+    ("family_history4", (78, 538, 575, 549)),
+    ("family_history5", (78, 525, 575, 536)),
+    ("family_history6", (78, 511, 575, 522)),
+    ("family_history7", (78, 497, 575, 508)),
+    ("family_history8", (78, 483, 575, 494)),
+    ("family_history9", (78, 468, 575, 479)),
+    ("family_allies",   (133, 454, 360, 465)),
+    ("family_land",     (520, 454, 575, 465)),
+    ("family_foes",     (128, 427, 360, 438)),
+    ("patron",          (85, 409, 200, 420)),    # auto-filled for priests
+    ("conditions",      (208, 409, 305, 420)),
+    ("weaknesses",      (138, 392, 360, 403)),
+    ("desires",         (138, 376, 360, 387)),
+    ("hatreds",         (133, 360, 360, 371)),
+]
 
 
 def _add_fields_and_write(writer, fields, out_path: Path) -> Path:
@@ -379,3 +403,35 @@ def fill(cfg: dict, key: str) -> bytes:
     char_pdf._fill (clone + bake appearances, poppler/PDFKit safe)."""
     from tools import char_pdf as _cp
     return _cp._fill(PAGE3_BLANK, _field_values(cfg, key))
+
+
+def _deity_name_for(cfg: dict, key: str) -> str | None:
+    """Deity name for a priestly character, derived from a god named in the
+    background (reuses char_pdf's curated Greyhawk scan). None otherwise."""
+    from tools import char_pdf as _cp
+    ch = _cp._char(cfg, key) or {}
+    if (ch.get("cls", "") or "").strip().lower() not in _cp._PRIEST_PATRON_CLASSES:
+        return None
+    bg = (ch.get("deity") or ch.get("background") or "").lower()
+    for token in _cp._DEITY_MAP:
+        if token in bg:
+            return _cp._deity_name(token)
+    return None
+
+
+def fill_page4(cfg: dict, key: str) -> bytes:
+    """Fill the page-4 (personal info) blank: stamp the OSR ink portrait into
+    the Character Sketch box and auto-fill PATRON for priests. All other fields
+    are left empty for hand-entry."""
+    from tools import char_pdf as _cp
+    values = {}
+    deity = _deity_name_for(cfg, key)
+    if deity:
+        values["patron"] = deity
+    stamps = []
+    portrait = _cp._portrait_path(cfg, key)
+    if portrait:
+        sketch = _cp._pen_and_ink(portrait, box=PAGE4_SKETCH_RECT)
+        if sketch is not None:
+            stamps.append((0, sketch, PAGE4_SKETCH_RECT))  # single page
+    return _cp._fill(PAGE4_BLANK, values, stamps=stamps)

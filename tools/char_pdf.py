@@ -722,6 +722,7 @@ def _spellbook_field_values(cfg: dict, key: str) -> dict:
     ch = _char(cfg, key) or {}
     spells = ch.get("memorized_spells") or []
     v: dict[str, str] = {}
+    v["PageNumber"] = "1"   # one spellbook page per character
     for i, spell in enumerate(spells[:8]):
         sfx = "" if i == 0 else f"_{i + 1}"
         v["Spell Name" if i == 0 else f"Spell Name{i + 1}"] = spell

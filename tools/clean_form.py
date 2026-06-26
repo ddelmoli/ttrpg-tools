@@ -78,10 +78,10 @@ PAGE3_FIELDS: list[tuple[str, tuple[float, float, float, float]]] = [
     # Thieving skills — the bottom "THIEVING SKILLS ADJUSTMENTS" row. Each box
     # is [value][printed %]; the number goes just left of the %. Box borders
     # located by vertical-rule detection.
-    ("skill_pick",   (101, 61, 116, 70)), ("skill_open",   (162, 61, 177, 70)),
-    ("skill_traps",  (221, 61, 236, 70)), ("skill_silent", (281, 61, 296, 70)),
-    ("skill_hide",   (342, 61, 357, 70)), ("skill_noise",  (402, 61, 417, 70)),
-    ("skill_climb",  (462, 61, 478, 70)), ("skill_read",   (525, 61, 541, 70)),
+    ("skill_pick",   (101, 65, 116, 74)), ("skill_open",   (162, 65, 177, 74)),
+    ("skill_traps",  (221, 65, 236, 74)), ("skill_silent", (281, 65, 296, 74)),
+    ("skill_hide",   (342, 65, 357, 74)), ("skill_noise",  (402, 65, 417, 74)),
+    ("skill_climb",  (462, 65, 478, 74)), ("skill_read",   (525, 65, 541, 74)),
     # Derived ability attributes — labels are printed LEFT, the value box sits
     # to the RIGHT of each label. STR has a leading "exceptional %" box (for
     # 18/xx strength) before its first label. Located from per-row high-zoom

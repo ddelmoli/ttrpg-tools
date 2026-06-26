@@ -574,6 +574,36 @@ def _merge_image(writer, page_index: int, pil_img, rect) -> None:
     page.merge_transformed_page(stamp, t)
 
 
+def _normalize_field_widgets(writer) -> None:
+    """Repair malformed parent/kid form fields where the kid widget redundantly
+    carries its own ``/T`` and lacks a ``/Parent`` back-link.
+
+    Some boxes in these templates (e.g. the spellbook's first ``Spell Name`` /
+    ``Material Components 1`` rows) are authored as a parent field in
+    ``/AcroForm /Fields`` (which holds the ``/DA`` and the value) plus a separate
+    page-annotation widget that *also* has a ``/T`` equal to the parent's name
+    and no ``/Parent``. pypdf then writes the value and appearance onto the
+    widget while the canonical field (read from ``/Fields``) stays empty —
+    poppler leniently renders the widget's baked ``/AP`` so it looks fine, but
+    PDFKit/Preview drives off the field tree, finds no value, and draws nothing
+    (the box appears blank). Stripping the kid's ``/T`` and linking ``/Parent``
+    turns it into a proper parent/kid (like every other row), so the value lands
+    on the field and both renderers agree."""
+    from pypdf.generic import NameObject
+    acro = writer._root_object.get("/AcroForm")
+    if not acro:
+        return
+    for f in acro.get_object().get("/Fields", []):
+        fo = f.get_object()
+        if "/Kids" not in fo or fo.get("/Subtype") == "/Widget":
+            continue
+        for kid in fo["/Kids"]:
+            ko = kid.get_object()
+            if "/T" in ko:
+                del ko[NameObject("/T")]
+                ko[NameObject("/Parent")] = f
+
+
 def _fill(template: Path, values: dict, stamps: list | None = None) -> bytes:
     """Fill an AcroForm template and bake appearance streams into the result.
 
@@ -604,6 +634,7 @@ def _fill(template: Path, values: dict, stamps: list | None = None) -> bytes:
     reader = PdfReader(str(template))
     writer = PdfWriter()
     writer.clone_document_from_reader(reader)
+    _normalize_field_widgets(writer)
 
     all_fields = reader.get_fields() or {}
     merged = {n: "" for n, f in all_fields.items() if f.get("/FT") == "/Tx"}
@@ -678,18 +709,22 @@ def _spell_details(name: str) -> dict:
 
 def _spellbook_field_values(cfg: dict, key: str) -> dict:
     """Fill the 8-slot spellbook page from the character's memorized spells,
-    pulling per-spell stats from the spell DB where available."""
+    pulling per-spell stats from the spell DB where available.
+
+    The eight spell entries are stacked top-to-bottom. The FIRST entry's fields
+    are unsuffixed ('Spell Name', 'Level', 'Range', 'Description', ...); entries
+    2..8 are suffixed '_2'..'_8' (the name box is 'Spell Name2'..'Spell Name8',
+    with no underscore). Verified against a field-position dump + discovery
+    render of the template. There is NO character/owner field on the page (the
+    "Character:" line is non-fillable), so the book owner isn't written anywhere
+    — earlier code mistook the first spell's name box for an owner header, which
+    both dropped spell #1 and printed the character's name over it."""
     ch = _char(cfg, key) or {}
     spells = ch.get("memorized_spells") or []
     v: dict[str, str] = {}
-    # The no-suffix 'Spell Name' field is the top "Character:" header (book owner).
-    # The eight spell entries are slots 2..8 (suffix _2.._8) plus a no-suffix
-    # detail row whose name/level boxes don't render — so spells go in slots 2-8.
-    v["Spell Name"] = ch.get("label", key)
-    for i, spell in enumerate(spells[:7]):
-        slot = i + 2
-        sfx = f"_{slot}"
-        v[f"Spell Name{slot}"] = spell
+    for i, spell in enumerate(spells[:8]):
+        sfx = "" if i == 0 else f"_{i + 1}"
+        v["Spell Name" if i == 0 else f"Spell Name{i + 1}"] = spell
         d = _spell_details(spell)
         if not d:
             continue

@@ -461,7 +461,120 @@ def _character_field_values(cfg: dict, key: str) -> dict:
     return v
 
 
-def _fill(template: Path, values: dict) -> bytes:
+# The "Character Sketch" image box on page 2 (the Image2_af_image push-button
+# field's rect, in PDF points). We don't set the button's icon — pypdf has poor
+# support for that — we stamp the sketch straight onto the page content under it.
+_SKETCH_RECT = (434.0, 130.8, 581.2, 262.5)
+
+
+def _portrait_path(cfg: dict, key: str) -> Path | None:
+    """Most recent portrait PNG for a character, resolved from the images
+    index.json (same 'latest entry per slug wins' rule the dashboard uses).
+    Returns None when there is no campaign data dir, index, or matching file."""
+    data_dir = cfg.get("_data_dir")
+    if not data_dir:
+        return None
+    images_dir = Path(data_dir) / "images"
+    index = images_dir / "index.json"
+    if not index.exists():
+        return None
+    import json
+    try:
+        entries = json.loads(index.read_text())
+    except Exception:
+        return None
+    slug = (key or "").lower()
+    for e in reversed(entries):
+        if e.get("type") == "portrait" and (e.get("slug", "") or "").lower() == slug:
+            p = images_dir / e.get("filename", "")
+            return p if p.exists() else None
+    return None
+
+
+def _pen_and_ink(src_path: Path, box=_SKETCH_RECT, dpi: int = 300):
+    """Convert a colour portrait into an OSR-style sepia pen-and-ink sketch sized
+    for the Character Sketch box.
+
+    Pure-PIL pipeline (no numpy/cv2 in this venv): a colour-dodge pencil base
+    (grey dodged by its own inverted blur) for soft graphite shading, multiplied
+    by an XDoG ink outline (difference of two Gaussians, hard-thresholded) for
+    crisp linework, then colourised to dark sepia ink on cream paper. The square
+    portrait is fit to the box height with cream side padding, so nothing is
+    cropped or distorted. Returns an RGB PIL image, or None on any failure."""
+    try:
+        from PIL import Image, ImageFilter, ImageOps, ImageMath, ImageChops
+        me = ImageMath.unsafe_eval  # PIL>=10 renamed eval -> unsafe_eval
+        src = Image.open(src_path).convert("RGB")
+        grey = ImageOps.autocontrast(src.convert("L"), cutoff=1)
+
+        # Colour-dodge pencil base.
+        blur = ImageOps.invert(grey).filter(ImageFilter.GaussianBlur(16))
+        sketch = me("convert(min(a*255/(256-b),255),'L')", a=grey, b=blur)
+        sketch = sketch.point(lambda v: min(255, int(v + 18 * (v / 255.0))))
+        sketch = ImageOps.autocontrast(sketch, cutoff=0)
+
+        # XDoG ink outline (only strong edges survive the threshold).
+        g1 = grey.filter(ImageFilter.GaussianBlur(0.8))
+        g2 = grey.filter(ImageFilter.GaussianBlur(1.28))
+        sharp = me("convert(max(min(23*float(g1)-22*float(g2),255),0),'L')",
+                   g1=g1, g2=g2)
+        outline = sharp.point(lambda v: 255 if v >= 158 else 60).convert("L")
+        combined = ImageChops.multiply(sketch, outline)
+
+        # Fit to box height on cream, sepia ink.
+        x0, y0, x1, y1 = box
+        px_w = int(round((x1 - x0) * dpi / 72))
+        px_h = int(round((y1 - y0) * dpi / 72))
+        scale = px_h / combined.height
+        s = combined.resize((max(1, int(combined.width * scale)), px_h), Image.LANCZOS)
+        cream = (247, 241, 226)
+        s = ImageOps.colorize(s.convert("L"), black=(40, 30, 20), white=cream).convert("RGB")
+        canvas = Image.new("RGB", (px_w, px_h), cream)
+        canvas.paste(s, ((px_w - s.width) // 2, 0))
+        return canvas
+    except Exception:
+        return None
+
+
+def _clear_widgets_in_rect(page, rect, tol: float = 2.0) -> None:
+    """Drop annotation widgets whose rect (near-)matches ``rect`` from a page.
+    The Character Sketch box is an image push-button (Image2_af_image) whose
+    widget renders on top of and occludes anything stamped into the page
+    content, so it must be removed before the sketch is merged in."""
+    from pypdf.generic import ArrayObject, NameObject
+    annots = page.get("/Annots")
+    if not annots:
+        return
+    x0, y0, x1, y1 = rect
+    kept = ArrayObject()
+    for a in annots:
+        r = a.get_object().get("/Rect")
+        if r and all(abs(float(r[i]) - v) <= tol
+                     for i, v in enumerate((x0, y0, x1, y1))):
+            continue  # this is the box widget — drop it
+        kept.append(a)
+    page[NameObject("/Annots")] = kept
+
+
+def _merge_image(writer, page_index: int, pil_img, rect) -> None:
+    """Stamp a PIL image onto a page, scaled to fill ``rect`` (x0,y0,x1,y1 in
+    points). PIL saves the image as a one-page PDF (no reportlab in this venv);
+    that page is merged with a scale-then-translate transform."""
+    import io as _io
+    from pypdf import PdfReader, Transformation
+    page = writer.pages[page_index]
+    _clear_widgets_in_rect(page, rect)
+    buf = _io.BytesIO()
+    pil_img.convert("RGB").save(buf, format="PDF")
+    buf.seek(0)
+    stamp = PdfReader(buf).pages[0]
+    sw, sh = float(stamp.mediabox.width), float(stamp.mediabox.height)
+    x0, y0, x1, y1 = rect
+    t = Transformation().scale((x1 - x0) / sw, (y1 - y0) / sh).translate(x0, y0)
+    page.merge_transformed_page(stamp, t)
+
+
+def _fill(template: Path, values: dict, stamps: list | None = None) -> bytes:
     """Fill an AcroForm template and bake appearance streams into the result.
 
     The templates ship with example data, so we first clear every text field
@@ -517,13 +630,25 @@ def _fill(template: Path, values: dict) -> bytes:
         # non-text fields and names absent from a page are ignored.
         writer.update_page_form_field_values(page, merged, auto_regenerate=False)
 
+    # Stamp any images (e.g. the Character Sketch) on top of the page content,
+    # after form filling, so they sit under the (empty, /AP-stripped) widgets.
+    for page_index, img, rect in (stamps or []):
+        _merge_image(writer, page_index, img, rect)
+
     buf = io.BytesIO()
     writer.write(buf)
     return buf.getvalue()
 
 
 def fill_character_sheet(cfg: dict, key: str) -> bytes:
-    return _fill(CHAR_TEMPLATE, _character_field_values(cfg, key))
+    values = _character_field_values(cfg, key)
+    stamps = []
+    portrait = _portrait_path(cfg, key)
+    if portrait:
+        sketch = _pen_and_ink(portrait)
+        if sketch is not None:
+            stamps.append((1, sketch, _SKETCH_RECT))  # page 2
+    return _fill(CHAR_TEMPLATE, values, stamps=stamps)
 
 
 def is_caster(cfg: dict, key: str) -> bool:

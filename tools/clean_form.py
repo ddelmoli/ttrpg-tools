@@ -237,6 +237,16 @@ PAGE5_FIELDS: list[tuple[str, tuple[float, float, float, float]]] = [
     ("race",      (97, 495, 230, 505)),
     ("alignment", (137, 481, 265, 491)),
     ("campaign",  (492, 571, 705, 582)),
+    # Combat core
+    ("ac",         (40, 245, 60, 257)),    # in the AC shield
+    ("hit_points", (38, 216, 62, 228)),    # in the HP trapezoid
+    # Saving throws — values in the circles (top to bottom). Kept short so the
+    # auto-font fits 2-digit numbers in the small circles.
+    ("save_spell",   (381, 107, 397, 114)),
+    ("save_breath",  (381, 119, 397, 126)),
+    ("save_rod",     (381, 131, 397, 138)),
+    ("save_petrify", (381, 143, 397, 150)),
+    ("save_poison",  (381, 155, 397, 162)),
 ]
 
 
@@ -513,8 +523,10 @@ def fill_page4(cfg: dict, key: str) -> bytes:
 
 def _page5_values(cfg: dict, key: str) -> dict:
     """Map character data onto the page-5 (Adventure Record) field names."""
+    import _campaign as _c
     from tools import char_pdf as _cp
     ch = _cp._char(cfg, key) or {}
+    state = _c.load_state(cfg).get("characters", {}).get(key, {})
     v: dict[str, str] = {}
 
     def put(field, value):
@@ -527,6 +539,15 @@ def _page5_values(cfg: dict, key: str) -> dict:
     put("race", (ch.get("race", "") or "").title())
     put("alignment", ch.get("alignment"))
     put("campaign", cfg.get("name") or cfg.get("_name"))
+    # Combat core
+    put("ac", ch.get("ac"))
+    put("hit_points", state.get("hp", ch.get("hp_max")))
+    saves = ch.get("saves") or []
+    put("save_poison", _cp._save_value(saves, "paralysis_poison_death"))
+    put("save_petrify", _cp._save_value(saves, "petrify_polymorph"))
+    put("save_rod", _cp._save_value(saves, "rod_staff_wand"))
+    put("save_breath", _cp._save_value(saves, "breath_weapon"))
+    put("save_spell", _cp._save_value(saves, "spell"))
     return v
 
 

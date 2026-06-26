@@ -75,6 +75,13 @@ PAGE3_FIELDS: list[tuple[str, tuple[float, float, float, float]]] = [
     ("hp_lvl1",         (284, 218, 301, 229)),  # HP gained at level 1
     # Movement
     ("move_normal",     (522, 570, 563, 581)),
+    # Thieving skills — the bottom "THIEVING SKILLS ADJUSTMENTS" row. Each box
+    # is [value][printed %]; the number goes just left of the %. Box borders
+    # located by vertical-rule detection.
+    ("skill_pick",   (101, 61, 116, 70)), ("skill_open",   (162, 61, 177, 70)),
+    ("skill_traps",  (221, 61, 236, 70)), ("skill_silent", (281, 61, 296, 70)),
+    ("skill_hide",   (342, 61, 357, 70)), ("skill_noise",  (402, 61, 417, 70)),
+    ("skill_climb",  (462, 61, 478, 70)), ("skill_read",   (525, 61, 541, 70)),
     # Derived ability attributes — labels are printed LEFT, the value box sits
     # to the RIGHT of each label. STR has a leading "exceptional %" box (for
     # 18/xx strength) before its first label. Located from per-row high-zoom
@@ -116,6 +123,17 @@ _DERIVED_FIELDS = {
     # from here — 2e dropped the minimum-spells column and differs on chance-to-
     # know at high INT, so on a 1e form the 2e values would be wrong.
 }
+
+# Thieving skill (stored name, lowercased) -> clean-form field. The % is
+# pre-printed on the form, so only the number is filled.
+_THIEF_SKILL_FIELDS = {
+    "pick pockets": "skill_pick", "open locks": "skill_open",
+    "find/remove traps": "skill_traps", "remove traps": "skill_traps",
+    "move silently": "skill_silent", "hide in shadows": "skill_hide",
+    "hear noise": "skill_noise", "detect noise": "skill_noise",
+    "climb walls": "skill_climb", "read languages": "skill_read",
+}
+
 
 # AD&D 1e PHB Intelligence Table I — additional languages by exact score.
 _INT_1E_LANGUAGES = {3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 1, 9: 1, 10: 2, 11: 2,
@@ -265,6 +283,12 @@ def _field_values(cfg: dict, key: str) -> dict:
 
     # Movement (base / normal)
     put("move_normal", ch.get("movement", "12\""))
+
+    # Thieving skills (the form prints the "%", so fill just the number).
+    for skill_name, pct in (ch.get("skills") or {}).items():
+        field = _THIEF_SKILL_FIELDS.get(skill_name.strip().lower())
+        if field is not None:
+            put(field, pct)
 
     # Derived ability attributes (hit/dam adj, open doors, bonus spells, etc.)
     for field, (ability_full, dkey) in _DERIVED_FIELDS.items():

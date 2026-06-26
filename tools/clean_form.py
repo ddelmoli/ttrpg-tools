@@ -31,11 +31,14 @@ BASE = Path(__file__).resolve().parent.parent
 CLEAN_DIR = BASE / "global" / "sheet_templates" / "clean"
 PAGE3_BLANK = CLEAN_DIR / "character-record-page3.pdf"
 PAGE4_BLANK = CLEAN_DIR / "personal-info-page4.pdf"
+PAGE5_BLANK = CLEAN_DIR / "adventure-record-page5.pdf"
 
-# Source scan page indices (0-based). Page 4 (the personal-info page) is printed
-# in blue ink and is recoloured to black (see _blue_to_black) before use.
+# Source scan page indices (0-based). Pages 4-5 are printed in blue/cyan and are
+# recoloured to black (see _blue_to_black) before use. Page 5 is also stored
+# portrait with /Rotate 90 and is rotated to landscape.
 _SCAN_PAGE3 = 2
 _SCAN_PAGE4 = 3
+_SCAN_PAGE5 = 4
 
 
 # --- Page-3 field spec -------------------------------------------------------
@@ -223,6 +226,11 @@ PAGE4_FIELDS: list[tuple[str, tuple[float, float, float, float]]] = [
     ("hatreds",         (133, 360, 360, 371)),
 ]
 
+# --- Page-5 field spec (Adventure Record, landscape 792x612pt) ---------------
+# Not mapped yet — the cyan background is recoloured to black and rotated to
+# landscape, ready for field placement.
+PAGE5_FIELDS: list[tuple[str, tuple[float, float, float, float]]] = []
+
 
 def _add_fields_and_write(writer, fields, out_path: Path) -> Path:
     """Attach flat AcroForm text-field widgets (from a (name, rect) list) to the
@@ -290,17 +298,19 @@ def build_blank(src_scan_pdf: str | Path, out_path: Path = PAGE3_BLANK,
     return _add_fields_and_write(writer, fields, out_path)
 
 
-def _blue_to_black(cmyk_image):
-    """Recolour a blue-ink scan to black on white. The folder's page-4 scan is a
-    blue line drawing stored as an (Adobe-inverted) CMYK JPEG. De-invert it, take
-    the red channel (blue ink absorbs red, so it reads dark there while paper
-    reads light), and apply a levels curve to snap the ink to black. Returns an
-    'L' (greyscale) PIL image at the source resolution."""
+def _blue_to_black(cmyk_image, black=90, white=215):
+    """Recolour a blue/cyan-ink scan to black on white. The folder's blue pages
+    are stored as (Adobe-inverted) CMYK JPEGs. De-invert, take the red channel
+    (cyan/blue ink absorbs red, so it reads dark while paper reads light), and
+    apply a levels curve [black, white] -> [0, 255] to snap the ink to black.
+    Page 4 has a white paper background (black=90, white=215); page 5 has a cyan
+    *background* that needs a lower white point (~110, 175) to wash to white.
+    Returns an 'L' (greyscale) PIL image at the source resolution."""
     from PIL import ImageChops
-    rgb = ImageChops.invert(cmyk_image).convert("RGB")
-    red = rgb.split()[0]
-    return red.point(lambda v: 0 if v <= 90 else
-                     (255 if v >= 215 else int((v - 90) * 255 / 125)))
+    red = ImageChops.invert(cmyk_image).convert("RGB").split()[0]
+    span = max(1, white - black)
+    return red.point(lambda v: 0 if v <= black else
+                     (255 if v >= white else int((v - black) * 255 / span)))
 
 
 def _extract_scan_image(src_pdf: str | Path, page_index: int):
@@ -325,6 +335,26 @@ def build_page4_blank(src_scan_pdf: str | Path, out_path: Path = PAGE4_BLANK,
     import io as _io
     from pypdf import PdfReader, PdfWriter
     black = _blue_to_black(_extract_scan_image(src_scan_pdf, _SCAN_PAGE4))
+    buf = _io.BytesIO()
+    black.convert("RGB").save(buf, format="PDF", resolution=200.0)
+    buf.seek(0)
+    writer = PdfWriter()
+    writer.add_page(PdfReader(buf).pages[0])
+    return _add_fields_and_write(writer, fields, out_path)
+
+
+def build_page5_blank(src_scan_pdf: str | Path, out_path: Path = PAGE5_BLANK,
+                      fields=PAGE5_FIELDS) -> Path:
+    """Build the page-5 (Adventure Record) fillable blank. Page 5 is a cyan sheet
+    stored portrait with /Rotate 90, so: recolour cyan->black, rotate clockwise
+    to its readable landscape orientation, embed at 200dpi (2200x1700 ->
+    792x612pt, landscape Letter), then add the fields."""
+    import io as _io
+    from pypdf import PdfReader, PdfWriter
+    from PIL import Image
+    black = _blue_to_black(_extract_scan_image(src_scan_pdf, _SCAN_PAGE5),
+                           black=110, white=175)
+    black = black.transpose(Image.ROTATE_270)   # clockwise 90, matches /Rotate 90
     buf = _io.BytesIO()
     black.convert("RGB").save(buf, format="PDF", resolution=200.0)
     buf.seek(0)

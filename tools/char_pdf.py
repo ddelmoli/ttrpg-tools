@@ -97,6 +97,45 @@ _SPELL_SLOT_FIELDS = {
 _PRIEST_CLASSES = {"cleric", "druid", "priest", "paladin"}
 _BONUS_SPELL_FIELDS = {"1st": "Bonuses", "2nd": "2nd", "3rd": "3rd", "4th": "4th"}
 
+# Turning undead — sheet box per undead type (druids cannot turn). The result
+# goes on the fill line ABOVE each printed undead label, and the template's
+# field names are offset by one row from the label they sit under, so the value
+# field for each undead is the field named after the undead one row up (the two
+# header fields cover the top row). Verified against a field-name discovery
+# render.
+_TURN_CLASSES = {"cleric", "priest", "paladin"}
+_TURN_FIELDS = {
+    "skeleton": "TURNING UNEAD", "zombie": "undefined_15", "ghoul": "undefined_16",
+    "shadow": "Skeleton", "wight": "Zombie", "ghast": "Ghoul",
+    "wraith": "Shadow", "mummy": "Wight", "spectre": "Ghast",
+    "vampire": "Mummy", "ghost": "Spectre", "lich": "Vampire", "special": "Ghost",
+}
+
+
+def _turning_results(level: int, role: str = "priest") -> dict:
+    """{undead alias: result string} for a turner of the given level, from
+    2e.db's turning_undead table. Paladins turn as a priest of (level - 2) and
+    cannot turn below their 3rd level. Returns {} when unavailable."""
+    if not _2E_DB.exists() or not level:
+        return {}
+    col = int(level) - 2 if role == "paladin" else int(level)
+    if col < 1:
+        return {}
+    import sqlite3, json
+    out: dict[str, str] = {}
+    try:
+        conn = sqlite3.connect(_2E_DB)
+        conn.row_factory = sqlite3.Row
+        for r in conn.execute("SELECT aliases, results FROM turning_undead"):
+            res = json.loads(r["results"])
+            val = res[min(col - 1, len(res) - 1)]
+            for al in json.loads(r["aliases"]):
+                out[al] = val
+        conn.close()
+    except Exception:
+        return {}
+    return out
+
 
 def _ability_derived(ability_full: str, score) -> dict:
     """Derived-attribute dict for an ability at a given score, from 2e.db's
@@ -189,6 +228,16 @@ def _character_field_values(cfg: dict, key: str) -> dict:
         for lvl, field in _BONUS_SPELL_FIELDS.items():
             if counts.get(lvl):
                 put(field, counts[lvl])
+
+    # Turning undead — per-undead-type result boxes, priests/paladins only.
+    cls_l = (ch.get("cls", "") or "").strip().lower()
+    if cls_l in _TURN_CLASSES:
+        role = "paladin" if cls_l == "paladin" else "priest"
+        results = _turning_results(int(ch.get("level") or 1), role)
+        for alias, field in _TURN_FIELDS.items():
+            val = results.get(alias)
+            if val and val != "—":
+                put(field, val)
 
     # Combat
     put("THAC0", ch.get("thac0"))

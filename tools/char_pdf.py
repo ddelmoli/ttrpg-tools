@@ -137,6 +137,33 @@ def _turning_results(level: int, role: str = "priest") -> dict:
     return out
 
 
+# Weapons of Proficiency list lines (left column top-to-bottom, then right) —
+# verified against a marker render. The penalty box is 'undefined_7'; the first
+# left line is oddly named 'NonProficiency Penalty'.
+_PROF_LIST_FIELDS = ["NonProficiency Penalty", "1_3", "2_3", "3", "4",
+                     "1_4", "2_4", "3_2", "4_2", "5"]
+# Non-proficiency to-hit penalty by class group (2e/1e are the same here).
+_NONPROF_PENALTY = {
+    "fighter": "-2", "paladin": "-2", "ranger": "-2",
+    "cleric": "-3", "druid": "-3", "priest": "-3",
+    "thief": "-3", "rogue": "-3", "bard": "-3", "assassin": "-3",
+    "magic-user": "-5", "mage": "-5", "wizard": "-5", "illusionist": "-5",
+}
+_ARMOR_WORDS = ("armor", "armour", "mail", "plate", "leather", "robe", "hide",
+                "brigandine", "scale", "padded", "banded", "splint")
+
+
+def _find_gear(inventory, kind: str):
+    """First inventory item that looks like body armour ('armor') or a shield."""
+    for it in inventory or []:
+        low = it.lower()
+        if kind == "shield" and "shield" in low:
+            return it
+        if kind == "armor" and "shield" not in low and any(w in low for w in _ARMOR_WORDS):
+            return it
+    return None
+
+
 def _ability_derived(ability_full: str, score) -> dict:
     """Derived-attribute dict for an ability at a given score, from 2e.db's
     ability_scores table. Matches an exact score key first, then a range key
@@ -245,6 +272,24 @@ def _character_field_values(cfg: dict, key: str) -> dict:
         put(f, ch.get("ac"))
     hp = state.get("hp", ch.get("hp_max"))
     put("WOUNDS", hp)
+
+    # Armour Class — armour / shield / helmet type from carried gear.
+    inv = ch.get("inventory") or []
+    put("Armortype", _find_gear(inv, "armor"))
+    put("Shield type", _find_gear(inv, "shield"))
+    for it in inv:
+        if "helm" in it.lower():
+            put("Helmet Type", it)
+            break
+
+    # Weapons of proficiency — count, list (left column then right), and the
+    # non-proficiency to-hit penalty by class.
+    profs = ch.get("weapon_profs") or []
+    if profs:
+        put("Number", len(profs))
+        for field, w in zip(_PROF_LIST_FIELDS, profs):
+            put(field, w)
+    put("undefined_7", _NONPROF_PENALTY.get((ch.get("cls", "") or "").strip().lower()))
 
     # Saving throws (sheet row order: PP&D, Pet/Poly, RSW, Breath, Spell)
     saves = ch.get("saves") or []

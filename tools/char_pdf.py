@@ -29,6 +29,17 @@ _SKILL_FIELDS = {
     "read languages": "readlanguages",
 }
 
+# The "Item" column down the left side of page 2 (EQUIPMENT CARRIED), top to
+# bottom. The template's field names for this column are NON-contiguous — it is
+# NOT a clean ItemRow{i}_2 series — so they're listed explicitly, verified
+# against a field-position dump of the template. (ItemRow1_2 is actually the
+# first MAGIC ITEMS row, which is why inventory[0] used to land in that column.)
+_EQUIP_ITEM_FIELDS = (
+    ["ItemRow1"]
+    + [f"ItemRow{i}_2" for i in range(2, 18)]   # ItemRow2_2 .. ItemRow17_2
+    + [f"ItemRow{i}" for i in range(18, 25)]     # ItemRow18 .. ItemRow24
+)
+
 
 def _char(cfg: dict, key: str) -> dict | None:
     return cfg.get("characters", {}).get(key) or cfg.get("npcs", {}).get(key)
@@ -103,43 +114,62 @@ def _character_field_values(cfg: dict, key: str) -> dict:
     for field, line in zip(sa_fields, ch.get("natural_abilities") or []):
         put(field, line)
 
-    # Equipment carried (Item / Weight rows)
-    for i, item in enumerate((ch.get("inventory") or [])[:24], start=1):
-        put(f"ItemRow{i}_2", item)
+    # Equipment carried — fill the left-side Item column top to bottom.
+    for field, item in zip(_EQUIP_ITEM_FIELDS, ch.get("inventory") or []):
+        put(field, item)
 
     return v
 
 
 def _fill(template: Path, values: dict) -> bytes:
+    """Fill an AcroForm template and bake appearance streams into the result.
+
+    The templates ship with example data, so we first clear every text field
+    (-> "") then overlay our values, and let pypdf regenerate each field's
+    appearance stream (``auto_regenerate=False`` — it bakes ``/AP`` without
+    setting ``/NeedAppearances``).
+
+    Two non-obvious things this has to get right:
+
+    1. **Preserve /OCProperties** by cloning the whole document
+       (``clone_document_from_reader``) rather than ``append()``. These
+       templates hide an offset duplicate-label layer behind an optional-content
+       group that is OFF by default; ``append()`` drops ``/OCProperties``, so
+       viewers that render unknown OCGs (Preview/PDFKit) show that hidden layer
+       as a ghosted double-image. Cloning keeps the layer's OFF state intact.
+    2. **Strip stale /AP before regenerating.** Some widgets in these templates
+       carry a malformed existing appearance (an ``/AP /N`` that resolves to a
+       null object); pypdf's appearance generator reads the old ``/AP`` to
+       inherit formatting and crashes on it. Deleting every widget's ``/AP``
+       first sidesteps that and forces a clean regeneration.
+    """
     from pypdf import PdfReader, PdfWriter
-    from pypdf.generic import NameObject, BooleanObject, TextStringObject
+    from pypdf.generic import NameObject
     reader = PdfReader(str(template))
     writer = PdfWriter()
-    writer.append(reader)
-    # The templates ship with example data in many fields — clear every text
-    # field first, then write only our values, so nothing stray remains.
+    writer.clone_document_from_reader(reader)
+
     all_fields = reader.get_fields() or {}
     merged = {n: "" for n, f in all_fields.items() if f.get("/FT") == "/Tx"}
     merged.update(values)
 
-    acro = writer._root_object["/AcroForm"]
-    acro[NameObject("/NeedAppearances")] = BooleanObject(True)
+    # Drop every stale appearance stream (fields, their kids, and page widgets)
+    # so the regenerator never trips over a malformed one.
+    def _strip_ap(ref):
+        obj = ref.get_object()
+        if "/AP" in obj:
+            del obj[NameObject("/AP")]
+        for kid in obj.get("/Kids", []):
+            _strip_ap(kid)
 
-    # Set each field's value directly and drop its stale appearance stream so
-    # viewers regenerate it (NeedAppearances). pypdf's high-level updater chokes
-    # on these particular templates, so we walk the field tree ourselves.
-    def _apply(field_ref):
-        fld = field_ref.get_object()
-        name = fld.get("/T")
-        if name is not None and str(name) in merged:
-            fld[NameObject("/V")] = TextStringObject(str(merged[str(name)]))
-            if "/AP" in fld:
-                del fld[NameObject("/AP")]
-        for kid in fld.get("/Kids", []):
-            _apply(kid)
-
-    for f in acro.get("/Fields", []):
-        _apply(f)
+    acro = writer._root_object.get("/AcroForm")
+    for f in (acro.get("/Fields", []) if acro else []):
+        _strip_ap(f)
+    for page in writer.pages:
+        for a in (page.get("/Annots") or []):
+            _strip_ap(a)
+        # non-text fields and names absent from a page are ignored.
+        writer.update_page_form_field_values(page, merged, auto_regenerate=False)
 
     buf = io.BytesIO()
     writer.write(buf)

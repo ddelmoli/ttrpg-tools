@@ -7,6 +7,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 import _campaign as _c
 from tools import homebrew_classes as _hb
+from tools import turning as _turning
 
 BASE_DIR = Path(__file__).parent.parent
 
@@ -111,8 +112,8 @@ def register(mcp):
                 "ac":                row["armor_class"],
                 "move":              row["move"],
                 "hit_dice":          row["hit_dice"],
-                # 1e campaigns: a monster attacks as a Fighter of level = its HD
-                # (OSRIC). Fall back to the stored value if HD can't be parsed.
+                # 1e campaigns: to-hit from the DMG monster matrix by HD. Falls
+                # back to the stored (2e) value if HD can't be parsed.
                 "thac0":             (_c.thac0_1e_monster(row["hit_dice"])
                                       if _c.ruleset() == "1e" else None) or row["thac0"],
                 "pct_in_lair":       row["pct_in_lair"],
@@ -343,7 +344,7 @@ def register(mcp):
                 "ruleset":           ruleset,
             }
             if source == "1e":
-                # 1e.db has no turning table; a null here would read as "cannot turn".
+                # 1e turning is in turning_undead; a null here would read as "cannot turn".
                 del result["turn_undead"]
             if warning:
                 result["warning"] = warning
@@ -805,24 +806,6 @@ def register(mcp):
             } for r in rows],
         }
 
-    _TURNING_LEVEL_COLUMNS = [
-        "1", "2", "3", "4", "5", "6", "7", "8", "9",
-        "10-11", "12-13", "14+",
-    ]
-
-    def _turning_level_column_index(eff_level: int) -> int | None:
-        if eff_level < 1:
-            return None
-        if 1 <= eff_level <= 9:
-            return eff_level - 1
-        if 10 <= eff_level <= 11:
-            return 9
-        if 12 <= eff_level <= 13:
-            return 10
-        if eff_level >= 14:
-            return 11
-        return None
-
     def _turning_decode(cell: str) -> dict:
         if cell == "—":
             return {
@@ -872,13 +855,15 @@ def register(mcp):
     @mcp.tool()
     def turning_undead(level: int, undead: str = "", hd: int = 0,
                        role: str = "priest") -> dict:
-        """Look up DMG Table 47 — turning undead.
+        """Look up turning undead for the active campaign's edition: the 1e DMG
+        matrix (p. 75) or 2e DMG Table 47. "ruleset" in the result says which.
 
         level: caster's actual class level (priest or paladin).
         undead: undead type name (e.g. 'ghoul', 'vampire', 'spectre', 'lich').
                 Case-insensitive; matches aliases stored on each row.
         hd:     hit dice of the undead — used if undead is not supplied.
                 Recognised buckets: 1, 2, 3-4, 5, 6, 7, 8, 9, 10, 11+.
+                2e only: the 1e matrix lists undead by name, not hit dice.
         role:   'priest' (default) or 'paladin'. Paladins read the column
                 two lower than their actual level (a 5th-level paladin uses
                 column 3; 1st- and 2nd-level paladins cannot turn).
@@ -886,16 +871,18 @@ def register(mcp):
         Druids cannot turn undead — not modelled here.
 
         Returns the d20 target and a decoded meaning of the cell value
-        (number = roll-to-turn; T = auto-turn; D = destroy; D* = destroy
-        plus 2d4 extra; — = cannot turn at this level)."""
+        (number = roll-to-turn; T = auto-turn; D = destroy; — = cannot turn at
+        this level). D* is destroy plus 2d4 extra turned in 2e, and destroy
+        7-12 instead of 1-12 in 1e. Use the numbers in the result, not memory."""
         role_norm = (role or "priest").strip().lower()
         if role_norm not in ("priest", "paladin"):
             return {"error": f"Unknown role '{role}'. Use 'priest' or 'paladin'."}
         if not undead and hd <= 0:
             return {"error": "Provide either undead (name) or hd (hit dice)."}
 
+        ruleset = _c.ruleset()
         eff_level = level - 2 if role_norm == "paladin" else level
-        col_idx = _turning_level_column_index(eff_level)
+        col_idx = _turning.column_index(eff_level, ruleset)
         if col_idx is None:
             return {
                 "error": f"{role_norm.capitalize()} of level {level} cannot "
@@ -905,65 +892,52 @@ def register(mcp):
                 "effective_level": eff_level,
             }
 
-        db_path = _find_db(_2E_DB_CANDIDATES)
-        if db_path is None:
-            return {"error": "2e.db not found."}
+        rows = _turning.load_rows(ruleset)
+        if not rows:
+            builder = "build_1e_db.py" if ruleset == "1e" else "build_phb_ref.py"
+            return {"error": f"No {ruleset} turning table found. Run tools/{builder}."}
 
-        conn = sqlite3.connect(str(db_path))
-        conn.row_factory = sqlite3.Row
-        try:
-            row = None
-            if undead:
-                needle = undead.strip().lower()
-                candidates = list(conn.execute(
-                    "SELECT undead_type, min_hd, max_hd, results, aliases "
-                    "FROM turning_undead ORDER BY sort_order"
-                ).fetchall())
-                # Alias match first (cleanest).
-                for c in candidates:
-                    if needle in json.loads(c["aliases"]):
-                        row = c
-                        break
-                # Fallback: substring match on undead_type.
-                if row is None:
-                    for c in candidates:
-                        if needle in c["undead_type"].lower():
-                            row = c
-                            break
-                if row is None:
-                    return {
-                        "error": f"No turning entry matching '{undead}'.",
-                        "available": [c["undead_type"] for c in candidates],
-                    }
-            else:
-                row = conn.execute(
-                    "SELECT undead_type, min_hd, max_hd, results, aliases "
-                    "FROM turning_undead "
-                    "WHERE min_hd IS NOT NULL AND min_hd <= ? AND max_hd >= ? "
-                    "ORDER BY sort_order LIMIT 1",
-                    (hd, hd),
-                ).fetchone()
-                if row is None:
-                    return {
-                        "error": f"No HD-based turning entry for {hd} HD. "
-                                  f"(Zombies and Ghasts have no HD bucket — "
-                                  f"look them up by name.)",
-                    }
-        finally:
-            conn.close()
+        if undead:
+            row = _turning.find_row(rows, undead)
+            if row is None:
+                return {
+                    "error": f"No turning entry matching '{undead}'.",
+                    "available": [r["undead_type"] for r in rows],
+                }
+        elif ruleset == "1e":
+            return {
+                "error": "The 1e turning matrix has no hit-dice rows. Pass the "
+                         "undead's name, or the listed type closest to it.",
+                "available": [r["undead_type"] for r in rows],
+            }
+        else:
+            row = next((r for r in rows if r["min_hd"] is not None
+                        and r["min_hd"] <= hd <= r["max_hd"]), None)
+            if row is None:
+                return {
+                    "error": f"No HD-based turning entry for {hd} HD. "
+                              f"(Zombies and Ghasts have no HD bucket — "
+                              f"look them up by name.)",
+                }
 
-        cells = json.loads(row["results"])
-        cell = cells[col_idx]
-        decoded = _turning_decode(cell)
-        return {
+        cell = row["results"][col_idx]
+        result = {
             "undead":          row["undead_type"],
             "role":            role_norm,
             "caster_level":    level,
             "effective_level": eff_level,
-            "level_column":    _TURNING_LEVEL_COLUMNS[col_idx],
+            "level_column":    _turning.column_labels(ruleset)[col_idx],
             "result":          cell,
-            **decoded,
+            "ruleset":         ruleset,
         }
+        if ruleset == "1e":
+            result.update(_turning.decode_1e(cell, row["undead_type"] == "Special"))
+            result["repeat"] = ("One attempt per cleric. In a mixed group, success "
+                                "allows another attempt next round against the other "
+                                "types, lowest listed first; any failure ends it.")
+        else:
+            result.update(_turning_decode(cell))
+        return result
 
     @mcp.tool()
     def proficiency_groups(class_name: str = "") -> dict:

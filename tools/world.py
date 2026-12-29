@@ -326,6 +326,13 @@ def register(mcp):
         key:          character key (from campaign.json['characters'])
         bonus_hit/bonus_dmg: pass explicitly (incl. 0) to set; omit to leave as-is
         attacks:      [{name, speed, attacks, thac0, damage_sm, damage_l?, range?}, ...]
+        level:        in a 1e campaign, a new level also moves THAC0, saves and
+                      thief skills by the difference between the two table rows,
+                      keeping racial/magic bonuses. Do NOT also pass those from
+                      class_lookup: a value you pass is stored as-is and would
+                      drop the bonuses. Read "level_change" in the result: it
+                      lists what changed and what is still yours to do (hit
+                      points, spell slots, attacks per round).
         weapon:       damage dice string the combat tracker rolls (e.g. '1d8')
         hp:           sets hp_max in campaign.json (does NOT touch current HP in
                       state.json — use apply_heal/apply_damage for current HP)
@@ -340,6 +347,8 @@ def register(mcp):
                     "PCs are created with add_character; NPCs use set_npc_stats."
                 )
             }
+
+        old_cls, old_level = char.get("cls"), char.get("level")
 
         if cls:                  char["cls"]               = cls
         if level is not None:     char["level"]             = level
@@ -364,11 +373,26 @@ def register(mcp):
         if alignment:            char["alignment"]         = alignment
         if portrait_prompt:      char["portrait_prompt"]   = portrait_prompt
 
+        level_change = None
+        if level is not None and level != old_level and _c.ruleset(cfg) == "1e":
+            if not old_level or char.get("cls") != old_cls:
+                level_change = {"changed": {}, "reminders": [
+                    "Class changed or previous level unknown: set THAC0, saves, "
+                    "skills, hit points and spell slots by hand."]}
+            else:
+                passed = {"hp": hp, "thac0": thac0}
+                explicit = {k for k, v in passed.items() if v is not None}
+                passed = {"saves": saves, "attacks": attacks, "skills": skills,
+                          "spell_slots": spell_slots}
+                explicit |= {k for k, v in passed.items() if v}
+                level_change = _c.apply_level_change_1e(
+                    char, int(old_level), level, explicit)
+
         cfg["characters"][key] = char
         _c.save_campaign(cfg)
         _c.write_character_sheet(cfg, key, char)
 
-        return {
+        result = {
             "key":        key,
             "label":      char.get("label", key),
             "thac0":      char.get("thac0"),
@@ -377,6 +401,9 @@ def register(mcp):
             "bonus_dmg":  char.get("bonus_dmg", 0),
             "updated":    True,
         }
+        if level_change is not None:
+            result["level_change"] = level_change
+        return result
 
     @mcp.tool()
     def quick_npc(

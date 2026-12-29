@@ -2,8 +2,10 @@
 """Build global/1e.db — AD&D 1st Edition mechanical tables for 1e campaigns.
 
 Sources:
-  - Saving throws and to-hit: OSRIC (Old School Reference and Index Compilation),
-    Open Game Content under the OGL. Not checked against the 1e DMG.
+  - Saving throws: OSRIC (Old School Reference and Index Compilation), Open Game
+    Content under the OGL. Checked against the 1e DMG (p. 79): they agree except
+    for fighters of 19th level and up, where OSRIC is one better.
+  - To-hit and turning undead: 1e DMG matrices (pp. 74-75).
   - XP, spell slots, thief skills and fighter-type attacks per round: checked
     against the 1e PHB class tables (pp. 20-30). OSRIC differs on many of these.
 XP is stored as the round total (2000), where the PHB prints 2,001 as the first
@@ -18,9 +20,10 @@ Tables written:
   thief_skills_1e(level, pick_pockets, open_locks, find_traps, move_silently,
       hide_shadows, hear_noise, climb_walls, read_languages)
   class_group_1e(class_name, save_group, attack_group)
+  turning_1e(sort_order, undead_type, results, aliases)   -- see tools/turning.py
 
-Monster to-hit and saves are NOT stored separately: a monster uses the FIGHTER
-tables treating its Hit Dice as level (OSRIC convention) — see _campaign helpers.
+Monster numbers are NOT stored here. To-hit uses the DMG monster matrix (p. 75):
+see _campaign.thac0_1e_monster. Saves use the fighter table by Hit Dice.
 """
 import json
 import sqlite3
@@ -69,16 +72,38 @@ SAVES = {
     ],
 }
 
-# to-hit Armour Class 0 (THAC0)
+# To-hit Armour Class 0 (THAC0), DMG p. 74. The matrices print 20 for several
+# ACs in a row, so magic-users and thieves show 20 at AC 0 but need 11 to hit
+# AC 10. 21 is the value that gives the printed score for AC 10 to AC 1.
 ATTACK = {
-    # fighters improve 1 per level: thac0 = max(1, 21 - level), 20 at level 1
-    "fighter": [(lvl, lvl, max(1, 21 - lvl)) for lvl in range(1, 21)] + [(21, 99, 1)],
+    # The DMG's optional per-level advance (it prints -2 every two levels),
+    # stopping at the 17+ column.
+    "fighter": [(lvl, lvl, 21 - lvl) for lvl in range(1, 17)] + [(17, 99, 4)],
     "cleric": [(1, 3, 20), (4, 6, 18), (7, 9, 16), (10, 12, 14),
                (13, 15, 12), (16, 18, 10), (19, 99, 9)],
-    "magic-user": [(1, 5, 20), (6, 10, 19), (11, 15, 17), (16, 20, 15), (21, 99, 13)],
-    "thief": [(1, 4, 20), (5, 8, 19), (9, 12, 16), (13, 16, 14),
+    "magic-user": [(1, 5, 21), (6, 10, 19), (11, 15, 16), (16, 20, 13), (21, 99, 11)],
+    "thief": [(1, 4, 21), (5, 8, 19), (9, 12, 16), (13, 16, 14),
               (17, 20, 12), (21, 99, 10)],
 }
+
+# Turning undead: (type, results by level 1-8, 9-13, 14+, extra aliases).
+TURNING = [
+    ("Skeleton", "10 7 4 T T D D D* D* D*", []),
+    ("Zombie", "13 10 7 T T D D D D* D*", []),
+    ("Ghoul", "16 13 10 4 T T D D D D*", []),
+    ("Shadow", "19 16 13 7 4 T T D D D*", []),
+    ("Wight", "20 19 16 10 7 4 T T D D", []),
+    ("Ghast", "- 20 19 13 10 7 4 T T D", []),
+    ("Wraith", "- - 20 16 13 10 7 4 T D", []),
+    ("Mummy", "- - - 20 16 13 10 7 4 T", ["mummies"]),
+    ("Spectre", "- - - - 20 16 13 10 7 T", ["specter"]),
+    ("Vampire", "- - - - - 20 16 13 10 4", []),
+    ("Ghost", "- - - - - - 20 16 13 7", []),
+    ("Lich", "- - - - - - - 19 16 10", ["liches"]),
+    # Evil creatures from the lower planes, 1-2 affected.
+    ("Special", "- - - - - - - 20 19 13",
+     ["minor demon", "lesser devil", "mezzodaemon", "night hag"]),
+]
 
 # class -> (save_group, attack_group)
 CLASS_GROUPS = {
@@ -240,6 +265,8 @@ def main():
             find_traps INT, move_silently INT, hide_shadows INT, hear_noise INT,
             climb_walls REAL, read_languages INT);
         CREATE TABLE class_group_1e (class_name TEXT, save_group TEXT, attack_group TEXT);
+        CREATE TABLE turning_1e (sort_order INT, undead_type TEXT, results TEXT,
+            aliases TEXT);
         CREATE TABLE classes_1e (name TEXT, slug TEXT, hit_die TEXT,
             prime_requisite TEXT, save_group TEXT, attack_group TEXT, special_abilities TEXT);
         CREATE TABLE class_levels_1e (class_name TEXT, level INT, xp_required INT,
@@ -256,6 +283,11 @@ def main():
         conn.execute("INSERT INTO thief_skills_1e VALUES (?,?,?,?,?,?,?,?,?)", r)
     for cls, (sg, ag) in CLASS_GROUPS.items():
         conn.execute("INSERT INTO class_group_1e VALUES (?,?,?)", (cls, sg, ag))
+    for i, (undead, cells, aliases) in enumerate(TURNING, 1):
+        results = [c.replace("-", "\u2014") for c in cells.split()]
+        conn.execute("INSERT INTO turning_1e VALUES (?,?,?,?)",
+                     (i, undead, json.dumps(results),
+                      json.dumps([undead.lower(), *aliases])))
     level_count = 0
     for name, meta in CLASSES_1E.items():
         hit_die, prime, sg, ag, _hd, _sp, abil = meta

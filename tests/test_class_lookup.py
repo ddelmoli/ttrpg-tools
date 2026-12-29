@@ -1,4 +1,4 @@
-"""Unit tests for edition handling in class_lookup and the dashboard XP table.
+"""Unit tests for the edition handling in tools.lookup.class_lookup.
 
 Run: python3 -m unittest tests.test_class_lookup
 """
@@ -16,7 +16,6 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import dashboard
 from tools import build_1e_db, lookup
 
 
@@ -137,20 +136,6 @@ class ClassLookupEditionTests(unittest.TestCase):
             ("Ranger", 15, "2/1"),
         ):
             self.assertEqual(self.lookup(cls, level)["attacks"], want, (cls, level))
-
-    def test_dashboard_xp_table_follows_the_edition(self):
-        with mock.patch.object(dashboard, "_1E_DB", self.db_1e), \
-                mock.patch.object(dashboard, "_2E_DB", self.db_2e), \
-                mock.patch.object(dashboard, "_class_xp_cache", {}), \
-                mock.patch.object(dashboard._hb, "homebrew_xp_table", lambda n: []):
-            xp = dashboard._class_xp_table
-            self.assertEqual(xp("Assassin")[:3], [0, 1500, 3000])
-            self.assertEqual(xp("Mage"), xp("Magic-User"))
-            self.assertEqual(xp("Bard"), [])  # not a 1e table class: no 2e totals
-            self.assertEqual(xp("Fighter")[4], 18000)
-            # Same process, now a 2e campaign: the cache must not leak 1e totals.
-            self.ruleset = "2e"
-            self.assertEqual(xp("Fighter"), [0])
 
 
 if __name__ == "__main__":

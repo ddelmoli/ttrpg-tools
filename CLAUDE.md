@@ -55,7 +55,7 @@ These procedures are written for AD&D 2nd Edition by default. A campaign may opt
 What stays the same in 1e: the **combat pipeline and all dice tools** are edition-neutral (d20, descending AC, hit/damage resolution, conditions, effects) — use them exactly as described here.
 
 What changes in 1e (1e wins; look it up, don't substitute 2e values):
-- **To-hit** uses the 1e attack matrices (by attacker class/level or monster HD vs. target AC). THAC0 is shorthand and agrees with the table across the normal AC range; consult the table for fidelity at very low ACs.
+- **To-hit** uses the 1e attack matrices (by attacker class/level or monster HD vs. target AC). THAC0 is shorthand that gives the printed score from AC 10 to AC 1; low-level magic-users and thieves are therefore stored as 21. At AC 0 and below the matrices repeat 20, so consult the table there.
 - **Saving throws** use the 1e tables by class group and level.
 - **No 2e non-weapon-proficiency system** by default — use 1e secondary skills / ability checks and the 1e thief-skill progression.
 - **Classes, XP, hit dice, spell lists, demihuman level limits, initiative/weapon-speed, surprise** follow 1e.
@@ -260,7 +260,7 @@ Hard Constraint #8: combat goes through the pipeline. **A combat with zero pipel
 
 **Active effects:** For any durational spell/condition (bless, prayer, haste, slow, web, sleep, hold person, shield), call `apply_effect(target, name, duration_rounds, to_hit?, ac?, dmg?, save?)`. Numeric modifiers auto-apply to later attacks; the duration auto-decrements and expires on its own. Use `remove_effect(target, name)` for early termination (dispel, save made, left AOE).
 
-**Turning undead:** Priests/paladins may turn once per encounter, on their own initiative segment. Always use `turning_undead(...)` (see Reference Lookups) rather than recalling the table. A successful turn/dispel affects 2d6 of that type; in mixed groups the lowest-HD undead go first. Druids cannot turn.
+**Turning undead:** Priests/paladins may turn once per encounter, on their own initiative segment. Always use `turning_undead(...)` (see Reference Lookups) rather than recalling the table. The result says how many are affected (2e: 2d6; 1e: usually 1d12); in mixed groups the lowest-HD undead go first. Druids cannot turn.
 
 ---
 
@@ -398,11 +398,11 @@ Prefer these over recalling rules from training data. Full signatures are in the
 
 - `rules_lookup(query, source?)` / `rules_section(source, section)` — FTS5 search over PHB/DMG/MM, then fetch a section's body. Use BEFORE narrating a rule the player might dispute.
 - `spell_lookup(name, caster?)` — casting time/init, range, AOE, duration, save, components. **Per Hard Constraint #2: call for every spell named in a player plan before ratifying it.**
-- `class_lookup(class_name, level)` — THAC0, saves, slots, XP progression (`level=0` for full table). Use at level-up or when setting a save.
+- `class_lookup(class_name, level)` — THAC0, saves, slots, XP progression (`level=0` for full table). Use at level-up or when setting a save. **1e level-ups:** call `set_pc_stats(key, level=N)` without passing THAC0, saves or thief skills — it raises those itself and keeps racial/magic bonuses. Then do what its `level_change.reminders` list (hit points, spell slots, attacks per round).
 - `monster_lookup(name)` — stats, treasure type, morale, XP. `item_lookup(name, ...)` / `item_update(item_id, rarity?)` — equipment & magic-item details; set rarity when stocking stores/treasure.
 - `ability_lookup(ability, score?)` — derived attributes (bend bars, system shock, bonus priest spells, henchmen cap, adjustments). Use before any ability-driven ruling (open doors, languages, save vs poison, illusion immunity, regen). Omit `score` for the full table.
 - `proficiency_lookup(name?, group?, ability?)` / `proficiency_groups(class_name?)` — PHB Tables 37/38. A proficiency check is d20 ≤ (ability + modifier).
-- `turning_undead(level, undead?|hd?, role?)` — DMG Table 47; returns the d20 target + decoded cell (number / `T` / `D` / `D*` / `—`). `role="paladin"` reads level-2. Use whenever a priest/paladin turns.
+- `turning_undead(level, undead?|hd?, role?)` — DMG Table 47, or the 1e DMG matrix in 1e campaigns (by name only, no `hd`); returns the d20 target + decoded cell (number / `T` / `D` / `D*` / `—`). `role="paladin"` reads level-2. Use whenever a priest/paladin turns.
 
 Browsable at `/abilities`, `/proficiencies`, `/turning`.
 

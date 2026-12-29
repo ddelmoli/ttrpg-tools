@@ -13,6 +13,7 @@ from pathlib import Path
 
 import _campaign as _c
 from tools import item_weights as _iw
+from tools import turning as _turning
 
 BASE = Path(__file__).parent.parent
 TEMPLATES = BASE / "global" / "sheet_templates"
@@ -192,28 +193,17 @@ _TURN_FIELDS = {
 
 
 def _turning_results(level: int, role: str = "priest") -> dict:
-    """{undead alias: result string} for a turner of the given level, from
-    2e.db's turning_undead table. Paladins turn as a priest of (level - 2) and
+    """{undead alias: result string} for a turner of the given level, from the
+    active campaign's edition. Paladins turn as a cleric of (level - 2) and
     cannot turn below their 3rd level. Returns {} when unavailable."""
-    if not _2E_DB.exists() or not level:
+    if not level:
         return {}
-    col = int(level) - 2 if role == "paladin" else int(level)
-    if col < 1:
+    ruleset = _c.ruleset()
+    col = _turning.column_index(int(level) - (2 if role == "paladin" else 0), ruleset)
+    if col is None:
         return {}
-    import sqlite3, json
-    out: dict[str, str] = {}
-    try:
-        conn = sqlite3.connect(_2E_DB)
-        conn.row_factory = sqlite3.Row
-        for r in conn.execute("SELECT aliases, results FROM turning_undead"):
-            res = json.loads(r["results"])
-            val = res[min(col - 1, len(res) - 1)]
-            for al in json.loads(r["aliases"]):
-                out[al] = val
-        conn.close()
-    except Exception:
-        return {}
-    return out
+    return {alias: row["results"][col]
+            for row in _turning.load_rows(ruleset) for alias in row["aliases"]}
 
 
 # Weapons of Proficiency list lines (left column top-to-bottom, then right) —

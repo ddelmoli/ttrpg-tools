@@ -118,25 +118,182 @@ def thac0_1e(cls: str, level: int) -> int | None:
     return int(row[0]) if row else None
 
 
-def thac0_1e_monster(hd) -> int | None:
-    """1e monster to-hit AC0: a monster attacks as a Fighter whose level equals
-    its Hit Dice (OSRIC convention). Accepts an int/float HD or an HD string
-    like '4+1' / '1-4 hit points'. Returns None if it can't parse HD."""
-    import re
-    if hd is None:
+
+# Sheet skill name (lowercased) -> thief_skills_1e column.
+_THIEF_SKILL_COLUMNS = {
+    "pick pockets": "pick_pockets", "open locks": "open_locks",
+    "find/remove traps": "find_traps", "find traps": "find_traps",
+    "move silently": "move_silently", "hide in shadows": "hide_shadows",
+    "hear noise": "hear_noise", "detect noise": "hear_noise",
+    "climb walls": "climb_walls", "read languages": "read_languages",
+}
+# Levels subtracted to get the effective thief level (PHB pp. 29-30).
+_THIEF_LEVEL_OFFSET_1E = {"thief": 0, "monk": 0, "assassin": 2}
+# Read languages has no base chance before 4th level, so its racial penalty
+# (PHB p. 28) first applies when the skill is gained.
+_READ_LANGUAGES_RACE_1E = {"dwarf": -5, "halfling": -5, "half-orc": -10}
+
+
+def _row_1e(sql: str, args: tuple) -> dict | None:
+    """First row of a 1e.db query as a dict, or None if missing/unreadable."""
+    if not _1E_DB.exists():
         return None
-    if isinstance(hd, str):
-        s = hd.strip().lower().replace("½", ".5")
-        if "hit point" in s:
-            m = re.search(r"(\d+)", s)
-            hd = max(1, round(int(m.group(1)) / 4.5)) if m else None
+    import sqlite3
+    try:
+        conn = sqlite3.connect(_1E_DB)
+        conn.row_factory = sqlite3.Row
+        try:
+            row = conn.execute(sql, args).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
+    return dict(row) if row else None
+
+
+def _thief_base_1e(cls: str, level: int, race: str) -> dict | None:
+    """Base thief percentages for a class+level, or None if not a thief type."""
+    offset = _THIEF_LEVEL_OFFSET_1E.get(cls.strip().lower())
+    if offset is None:
+        return None
+    row = _row_1e("SELECT * FROM thief_skills_1e WHERE level <= ? "
+                  "ORDER BY level DESC LIMIT 1", (max(1, level - offset),))
+    if row and row["read_languages"]:
+        row["read_languages"] += _READ_LANGUAGES_RACE_1E.get(race.strip().lower(), 0)
+    return row
+
+
+def apply_level_change_1e(char: dict, old: int, new: int,
+                          explicit: set[str] = frozenset()) -> dict:
+    """Move a 1e character's THAC0, saves and thief skills from level old to new.
+
+    Adds the difference between the two table rows to the stored numbers rather
+    than overwriting them, so racial, magic and house-rule bonuses survive. Works
+    in both directions (level drain). Fields named in `explicit` are left alone.
+
+    Mutates char. Returns {"changed": {field: "old -> new"}, "reminders": [...]}.
+    """
+    cls, race = char.get("cls") or "", char.get("race") or ""
+    changed: dict[str, str] = {}
+    reminders: list[str] = []
+
+    def note(label, before, after):
+        if before != after:
+            changed[label] = f"{before} -> {after}"
+
+    if "thac0" not in explicit:
+        a, b = thac0_1e(cls, old), thac0_1e(cls, new)
+        if a is None or b is None or char.get("thac0") is None:
+            reminders.append(f"THAC0 not updated: no 1e attack table for '{cls}'.")
         else:
-            m = re.match(r"(\d+(?:\.\d+)?)", s)
-            hd = float(m.group(1)) if m else None
+            before = char["thac0"]
+            char["thac0"] = before + b - a
+            note("THAC0", before, char["thac0"])
+            if "attacks" not in explicit:  # per-weapon THAC0 shown on the sheet
+                for atk in char.get("attacks") or []:
+                    if isinstance(atk, dict) and isinstance(atk.get("thac0"), int):
+                        atk["thac0"] += b - a
+
+    if "saves" not in explicit:
+        a = {s["type"]: s["value"] for s in _base_saves_1e(cls, old)}
+        b = {s["type"]: s["value"] for s in _base_saves_1e(cls, new)}
+        if not a or not b or not char.get("saves"):
+            reminders.append(f"Saves not updated: no 1e save table for '{cls}'.")
+        else:
+            char["saves"] = normalize_saves(char["saves"])
+            for s in char["saves"]:
+                if s["type"] in a and s["type"] in b:
+                    before = s["value"]
+                    s["value"] = before + b[s["type"]] - a[s["type"]]
+                    note(f"save: {s['type']}", before, s["value"])
+
+    if "skills" not in explicit and char.get("skills"):
+        a, b = _thief_base_1e(cls, old, race), _thief_base_1e(cls, new, race)
+        if a and b:
+            for name, before in char["skills"].items():
+                col = _THIEF_SKILL_COLUMNS.get(name.strip().lower())
+                if col is None:
+                    reminders.append(f"Skill '{name}' is not a 1e thief skill; not updated.")
+                    continue
+                after = max(0, round(before + b[col] - a[col], 1))
+                after = int(after) if after == int(after) else after
+                char["skills"][name] = after
+                note(name, before, after)
+        else:
+            reminders.append(f"Skills not updated: no 1e thief table for '{cls}'.")
+
+    q = ("SELECT hit_dice, attacks, spell_slots FROM class_levels_1e "
+         "WHERE lower(class_name) = lower(?) AND level = ?")
+    a, b = _row_1e(q, (cls, old)), _row_1e(q, (cls, new))
+    if "hp" not in explicit:
+        dice = f" ({a['hit_dice']} -> {b['hit_dice']} hit dice)" if a and b else ""
+        reminders.append(f"Hit points: roll and pass hp{dice}.")
+    if a is None or b is None:
+        reminders.append(f"No 1e class row for '{cls}' at level {old} or {new}: "
+                         "check spell slots and attacks per round by hand.")
+    else:
+        if "spell_slots" not in explicit and a["spell_slots"] != b["spell_slots"]:
+            text = f"Spell slots: base table is now {b['spell_slots'] or 'none'}"
+            if cls.strip().lower() in ("cleric", "druid"):
+                text += ", plus any bonus spells for high Wisdom"
+            reminders.append(text + ". Pass spell_slots.")
+        if a["attacks"] != b["attacks"]:
+            reminders.append(f"Attacks per round: {a['attacks']} -> {b['attacks']}. "
+                             "Update the attacks list.")
+        if cls.strip().lower() == "ranger" and max(old, new) >= 9:
+            reminders.append("Ranger magic-user spells (9th+) are not in the table: "
+                             "see PHB p. 25.")
+    return {"changed": changed, "reminders": reminders}
+
+
+# DMG p. 75, Attack Matrix II: (highest whole Hit Dice in the column, THAC0).
+_MONSTER_THAC0_1E = [(3, 16), (5, 15), (7, 13), (9, 12), (11, 10), (13, 9), (15, 8)]
+
+
+def _parse_hit_dice(text: str) -> tuple[float, int] | None:
+    """Parse a stat-block Hit Dice entry to (dice, plus-or-minus), else None.
+    '4+1' -> (4, 1); '1-1' -> (1, -1); a range like '3-8' uses its low end;
+    '1-4 hp' becomes a fraction of a die at 4.5 hit points each."""
+    import re
+    s = text.replace("&nbsp;", " ").replace("\u2044", "/").strip().lower().lstrip("(")
+    m = re.match(r"(\d+)(?:\s*-\s*(\d+)|d(\d+))?\s*(?:hp|hit points?)", s)
+    if m:
+        low, high, die = (int(g) if g else None for g in m.groups())
+        average = low * (die + 1) / 2 if die else (low + (high or low)) / 2
+        return average / 4.5, 0
+    if re.match(r"[\u00bc\u00bd\u00be]|1\s*/\s*\d|0?\.\d", s):
+        return 0.5, 0
+    m = re.match(r"(\d+)(?:\s*([+-])\s*(\d+))?", s)
+    if not m:
+        return None
+    dice, sign, mod = int(m.group(1)), m.group(2), int(m.group(3) or 0)
+    if sign == "-":
+        return dice, (-mod if mod <= dice else 0)
+    return dice, mod
+
+
+def thac0_1e_monster(hd) -> int | None:
+    """1e monster to-hit AC0 by Hit Dice, from the DMG's own monster matrix (not
+    the fighter table). Accepts a number or a stat-block string such as '4+1'
+    or '1-4 hit points'. Returns None if the Hit Dice can't be parsed.
+
+    Under one die gives 21: the matrix prints 20 against AC 0 because 20 repeats,
+    but it needs 11 to hit AC 10."""
     if hd is None:
         return None
-    lvl = int(hd) if hd >= 1 else 1
-    return thac0_1e("fighter", lvl)
+    parsed = _parse_hit_dice(hd) if isinstance(hd, str) else (float(hd), 0)
+    if parsed is None:
+        return None
+    dice, mod = parsed
+    if dice < 1:
+        return 21
+    dice = int(dice)
+    if mod > 3:  # "Any plus above +3 equals another hit die"
+        dice, mod = dice + 1, 0
+    if dice == 1:
+        return 20 if mod < 0 else 18 if mod > 0 else 19
+    return next((t for cap, t in _MONSTER_THAC0_1E if dice <= cap), 7)
+
 
 _cache: dict | None = None
 _cache_mtime: float = 0.0

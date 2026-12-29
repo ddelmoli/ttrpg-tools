@@ -20,10 +20,11 @@ from tools import export_session as _export
 from tools import char_pdf as _cpdf
 from tools import item_weights as _iw
 from tools import homebrew_classes as _hb
-from tools.lookup import _load_class_1e
+from tools.xp import class_xp_table as _class_xp_table
 from tools import dm_session as _dm
 from tools import images as _img
 from tools import tts as _tts
+from tools import turning as _turning
 from tools import lore_facts as _facts
 from tools import _dungml_http as _dh
 
@@ -143,90 +144,6 @@ def _combat_effects_overrides() -> dict:
         if key and effects:
             out[key] = effects
     return out
-
-
-_class_xp_cache: dict[tuple[str, str], list[int]] = {}  # (ruleset, class)
-
-# 2e kits and common synonyms map onto their PHB base class for XP-table
-# lookup. The kits use the base class's progression in the published rules.
-_CLASS_ALIASES: dict[str, str] = {
-    "barbarian":   "Fighter",   # Complete Barbarian's Handbook (Fighter kit)
-    "berserker":   "Fighter",
-    "cavalier":    "Fighter",
-    "gladiator":   "Fighter",
-    "samurai":     "Fighter",
-    "wizard":      "Mage",
-    "necromancer": "Specialist Mage",
-    "abjurer":     "Specialist Mage",
-    "conjurer":    "Specialist Mage",
-    "diviner":     "Specialist Mage",
-    "enchanter":   "Specialist Mage",
-    "illusionist": "Specialist Mage",
-    "invoker":     "Specialist Mage",
-    "transmuter":  "Specialist Mage",
-    "monk":        "Cleric",    # Scarlet Brotherhood / OA-style monk uses Priest table
-    "assassin":    "Thief",     # 2e: Assassin kit of Thief
-    "swashbuckler":"Thief",
-}
-
-
-def _class_xp_table(cls: str) -> list[int]:
-    """Return [xp_required at level 1, level 2, ...] for a class.
-
-    1e campaigns use global/1e.db, then homebrew. A class in neither gets an
-    empty list (no XP bar) rather than 2e totals.
-
-    2e campaigns (or a missing 1e.db) resolve in this order:
-      1. Homebrew classes (global/homebrew/classes/*.json) — preferred so
-         home-brewed entries win over aliases.
-      2. PHB classes (global/2e.db).
-      3. Kit→base alias fallback (legacy; will be empty for classes whose
-         homebrew JSON has been authored).
-    Empty list if nothing matches. Process-cached."""
-    key = (cls or "").strip().lower()
-    if not key:
-        return []
-    use_1e = _c.ruleset() == "1e" and _1E_DB.exists()
-    cache_key = ("1e" if use_1e else "2e", key)
-    if cache_key in _class_xp_cache:
-        return _class_xp_cache[cache_key]
-
-    table: list[int] = []
-    if use_1e:
-        try:
-            _, level_rows, _ = _load_class_1e(_1E_DB, key)
-            table = [int(r["xp_required"]) for r in level_rows]
-        except sqlite3.Error:
-            table = []
-    if not table:
-        table = _hb.homebrew_xp_table(key)
-    if not table and not use_1e:
-        candidates = [key]
-        if key in _CLASS_ALIASES:
-            candidates.append(_CLASS_ALIASES[key].lower())
-        try:
-            conn = _db(_2E_DB)
-            for candidate in candidates:
-                row = conn.execute(
-                    "SELECT id FROM classes WHERE lower(name) = ? LIMIT 1", (candidate,),
-                ).fetchone()
-                if row is None:
-                    row = conn.execute(
-                        "SELECT id FROM classes WHERE lower(name) LIKE ? LIMIT 1",
-                        (candidate + "%",),
-                    ).fetchone()
-                if row is not None:
-                    for r in conn.execute(
-                        "SELECT xp_required FROM class_levels WHERE class_id=? ORDER BY level",
-                        (row["id"],),
-                    ).fetchall():
-                        table.append(int(r["xp_required"]))
-                    break
-        except sqlite3.Error:
-            table = []
-
-    _class_xp_cache[cache_key] = table
-    return table
 
 
 # Encumbrance bands (PHB Table 47) and computation live in tools/item_weights.py.
@@ -10420,15 +10337,9 @@ def proficiencies_view(group: str | None = None):
 
 
 # ---------------------------------------------------------------------------
-# Turning Undead reference — DMG Table 47 cross-indexed by undead type vs
+# Turning Undead reference for the campaign's edition, by undead type vs
 # priest level. Paladins use a column two levels lower than their actual level.
 # ---------------------------------------------------------------------------
-_TURNING_LEVEL_COLUMNS = [
-    "1", "2", "3", "4", "5", "6", "7", "8", "9",
-    "10-11", "12-13", "14+",
-]
-
-
 def _turning_cell_style(v: str) -> str:
     if v == "T":
         return "background:#1f3a1f;color:#9adb9a;font-weight:bold"
@@ -10441,22 +10352,14 @@ def _turning_cell_style(v: str) -> str:
 
 @app.route("/turning")
 def turning_view():
-    if not _2E_DB.exists():
-        return render(
-            "Turning Undead",
-            "<h1>Turning Undead</h1><p class='muted'>2e.db not found. "
-            "Run <code>tools/build_phb_ref.py</code>.</p>",
-        )
-
-    conn = _db(_2E_DB)
-    rows = list(conn.execute(
-        "SELECT undead_type, results FROM turning_undead ORDER BY sort_order"
-    ).fetchall())
+    ruleset = _c.ruleset()
+    rows = _turning.load_rows(ruleset)
     if not rows:
+        builder = "build_1e_db.py" if ruleset == "1e" else "build_phb_ref.py"
         return render(
             "Turning Undead",
-            "<h1>Turning Undead</h1><p class='muted'>turning_undead table is "
-            "empty. Run <code>tools/build_phb_ref.py</code>.</p>",
+            f"<h1>Turning Undead</h1><p class='muted'>No {ruleset} turning table "
+            f"found. Run <code>tools/{builder}</code>.</p>",
         )
 
     # Header
@@ -10466,13 +10369,13 @@ def turning_view():
         + "".join(
             f'<th style="text-align:center;padding:4px 8px;border-bottom:1px solid #4a3828">'
             f'{html.escape(c)}</th>'
-            for c in _TURNING_LEVEL_COLUMNS
+            for c in _turning.column_labels(ruleset)
         )
     )
 
     body_rows = []
     for r in rows:
-        cells = json.loads(r["results"])
+        cells = r["results"]
         tds = (
             f'<td style="padding:4px 10px;border-bottom:1px solid #2a2018;'
             f'border-right:1px solid #2a2018;white-space:nowrap">'
@@ -10491,14 +10394,18 @@ def turning_view():
         '<li><strong>Number</strong>: roll 1d20; result ≥ this turns the undead.</li>'
         '<li><strong>T</strong>: automatically turned, no roll needed.</li>'
         '<li><strong>D</strong>: turning destroys the undead outright.</li>'
-        '<li><strong>D*</strong>: as D, plus an additional 2d4 creatures of that type are turned.</li>'
+        + ('<li><strong>D*</strong>: as D, but 7-12 creatures are affected.</li>'
+           if ruleset == "1e" else
+           '<li><strong>D*</strong>: as D, plus an additional 2d4 creatures of that type are turned.</li>') +
         '<li><strong>—</strong>: priest of that level cannot turn this type.</li>'
         '</ul>'
     )
 
     notes = (
         '<p class="muted" style="margin:10px 0 0;font-size:.9em">'
-        'A successful turn or dispel affects 2d6 undead. Mixed groups: '
+        + ('A successful turn or dispel affects 1-12 undead (1-2 for Special). Mixed groups: '
+           if ruleset == "1e" else
+           'A successful turn or dispel affects 2d6 undead. Mixed groups: ') +
         'lowest HD turned first. Paladins use the priest column two lower '
         'than their actual level (a 5th-level paladin reads column 3). '
         'Druids cannot turn undead.'
@@ -10507,7 +10414,8 @@ def turning_view():
 
     body = (
         '<h1>Turning Undead</h1>'
-        '<p class="muted">DMG Table 47. Cross-index the undead\'s type (or HD) '
+        f'<p class="muted">{"1e DMG p. 75" if ruleset == "1e" else "DMG Table 47"}. '
+        f'Cross-index the undead\'s type{"" if ruleset == "1e" else " (or HD)"} '
         'with the priest\'s level to find the d20 target.</p>'
         '<div style="overflow-x:auto">'
         '<table style="border-collapse:collapse;font-size:.93em;margin-top:8px">'

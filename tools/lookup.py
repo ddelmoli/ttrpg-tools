@@ -19,12 +19,51 @@ _2E_DB_CANDIDATES = [
     BASE_DIR / "global" / "2e.db",
 ]
 
+_1E_DB_CANDIDATES = [
+    BASE_DIR / "global" / "1e.db",
+]
+
+# Names a caller may use for a class that 1e.db lists under its 1e name.
+_1E_CLASS_ALIASES = {
+    "mage": "Magic-User",
+    "wizard": "Magic-User",
+    "magic user": "Magic-User",
+}
+
 
 def _find_db(candidates) -> Path | None:
     for p in candidates:
         if p.exists():
             return p
     return None
+
+
+def _load_class_1e(db_path: Path, class_name: str):
+    """Return (class_row, level_rows, known_class_names) from 1e.db.
+    class_row is None when the class is not in the 1e tables."""
+    wanted = class_name.strip()
+    wanted = _1E_CLASS_ALIASES.get(wanted.lower(), wanted)
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    try:
+        names = [r["name"] for r in conn.execute("SELECT name FROM classes_1e")]
+        # Exact name or slug first, then the same partial match 2e uses.
+        cls_row = conn.execute(
+            "SELECT * FROM classes_1e WHERE lower(name) = lower(?) "
+            "OR slug = lower(?) LIMIT 1", (wanted, wanted),
+        ).fetchone() or conn.execute(
+            "SELECT * FROM classes_1e WHERE name LIKE ? COLLATE NOCASE LIMIT 1",
+            (f"%{wanted}%",),
+        ).fetchone()
+        level_rows = []
+        if cls_row is not None:
+            level_rows = conn.execute(
+                "SELECT * FROM class_levels_1e WHERE class_name = ? ORDER BY level",
+                (cls_row["name"],),
+            ).fetchall()
+        return cls_row, level_rows, names
+    finally:
+        conn.close()
 
 
 def _has(row, col) -> bool:
@@ -181,22 +220,37 @@ def register(mcp):
 
     @mcp.tool()
     def class_lookup(class_name: str, level: int = 0) -> dict:
-        """Look up AD&D 2e class progression data. Searches PHB classes
-        (global/2e.db) first, then homebrew classes (global/homebrew/classes/*.json).
+        """Look up class progression data for the active campaign's edition.
+        1e campaigns read global/1e.db, 2e campaigns read global/2e.db; both then
+        fall back to homebrew classes (global/homebrew/classes/*.json). A class
+        missing from the 1e tables is an error, never a silent 2e answer. The
+        "ruleset" field says which edition the numbers belong to.
 
         If level > 0: returns that level's stats (THAC0, saves, spell slots, XP required,
         XP to next level). Also returns special abilities for the class.
         If level == 0: returns class overview (hit die, prime requisite, XP table summary,
         and all special abilities).
         class_name: Fighter, Mage, Cleric, Thief, Ranger, Paladin, Druid, Bard, Barbarian, ..."""
-        # Try PHB DB first.
-        db_path = _find_db(_2E_DB_CANDIDATES)
+        ruleset = _c.ruleset()
+        warning = None
         cls_row = None
         level_rows: list = []
         source = "phb"
         homebrew_extras: dict = {}
+        known_1e: list = []
 
-        if db_path is not None:
+        db_1e = _find_db(_1E_DB_CANDIDATES) if ruleset == "1e" else None
+        if ruleset == "1e" and db_1e is None:
+            ruleset = "2e"
+            warning = ("This is a 1e campaign but global/1e.db is missing, so these "
+                       "are 2e numbers. Run tools/build_1e_db.py, or check the 1e "
+                       "PHB via rules_lookup.")
+
+        db_path = _find_db(_2E_DB_CANDIDATES) if db_1e is None else None
+        if db_1e is not None:
+            cls_row, level_rows, known_1e = _load_class_1e(db_1e, class_name)
+            source = "1e"
+        elif db_path is not None:
             conn = sqlite3.connect(str(db_path))
             conn.row_factory = sqlite3.Row
             try:
@@ -212,10 +266,18 @@ def register(mcp):
             finally:
                 conn.close()
 
-        # Fall back to homebrew if PHB miss.
+        # Fall back to homebrew if the edition's own tables miss.
         if cls_row is None:
             hb = _hb.get_homebrew(class_name)
             if hb is None:
+                if db_1e is not None:
+                    return {
+                        "error": f"No class matching '{class_name}' in the 1e tables "
+                                 "or homebrew. Check the 1e PHB via rules_lookup; "
+                                 "do not substitute 2e values.",
+                        "ruleset": "1e",
+                        "available": known_1e,
+                    }
                 return {"error": f"No class matching '{class_name}' found in PHB or homebrew."}
             cls_row = hb
             level_rows = hb.get("level_rows", [])
@@ -246,18 +308,24 @@ def register(mcp):
 
         if level > 0:
             lvl_row = next((r for r in level_rows if int(_g(r, "level") or 0) == level), None)
+            last_level = max((int(_g(r, "level") or 0) for r in level_rows), default=0)
             if lvl_row is None:
-                return {"error": f"No data for {_g(cls_row, 'name')} level {level}."}
+                return {"error": f"No data for {_g(cls_row, 'name')} level {level} "
+                                 f"(table ends at level {last_level})."}
             next_row = next((r for r in level_rows if int(_g(r, "level") or 0) == level + 1), None)
 
             spell_slots = json.loads(_g(lvl_row, "spell_slots")) if _g(lvl_row, "spell_slots") else None
             turn_undead = json.loads(_g(lvl_row, "turn_undead")) if _g(lvl_row, "turn_undead") else None
 
+            # The 1e tables stop before most classes' real maximum level.
+            no_next = (f"not in table (ends at level {last_level})"
+                       if source == "1e" else "max level")
+
             result = {
                 "class":         _g(cls_row, "name"),
                 "level":         level,
                 "xp_required":   _g(lvl_row, "xp_required"),
-                "xp_next_level": _g(next_row, "xp_required") if next_row else "max level",
+                "xp_next_level": _g(next_row, "xp_required") if next_row else no_next,
                 "hit_dice":      _g(lvl_row, "hit_dice"),
                 "attacks":       _g(lvl_row, "attacks"),
                 "thac0":         _g(lvl_row, "thac0"),
@@ -272,7 +340,13 @@ def register(mcp):
                 "turn_undead":       turn_undead,
                 "special_abilities": special_abilities,
                 "source":            source,
+                "ruleset":           ruleset,
             }
+            if source == "1e":
+                # 1e.db has no turning table; a null here would read as "cannot turn".
+                del result["turn_undead"]
+            if warning:
+                result["warning"] = warning
             if homebrew_extras:
                 result["homebrew"] = homebrew_extras
             return result
@@ -290,7 +364,10 @@ def register(mcp):
             "special_abilities": special_abilities,
             "xp_table":          xp_table,
             "source":            source,
+            "ruleset":           ruleset,
         }
+        if warning:
+            result["warning"] = warning
         if homebrew_extras:
             result["homebrew"] = homebrew_extras
         return result

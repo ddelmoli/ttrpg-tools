@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Build global/1e.db — AD&D 1st Edition mechanical tables for 1e campaigns.
 
-Source: OSRIC (Old School Reference and Index Compilation), whose Chapters 1-3
-(combat, saving throws, class tables) are Open Game Content under the OGL and are
-mechanically equivalent to AD&D 1e. Values were validated against the user's own
-1e PHB/DMG (the rules_lookup reference) before encoding. These are game-mechanic
-tables (numbers), used by the edition-aware tools when a campaign's ruleset is 1e.
+Sources:
+  - Saving throws and to-hit: OSRIC (Old School Reference and Index Compilation),
+    Open Game Content under the OGL. Not checked against the 1e DMG.
+  - XP, spell slots, thief skills and fighter-type attacks per round: checked
+    against the 1e PHB class tables (pp. 20-30). OSRIC differs on many of these.
+XP is stored as the round total (2000), where the PHB prints 2,001 as the first
+point of the new level. These are game-mechanic tables (numbers), used by the
+edition-aware tools when a campaign's ruleset is 1e.
 
 Tables written:
   saves_1e(class_group, lvl_min, lvl_max, ppd, rsw, petr, breath, spell)
@@ -93,20 +96,29 @@ CLASS_GROUPS = {
 }
 
 # thief skill base percentages by level (level, pp, ol, ft, ms, hs, hn, cw, rl)
+# Before racial and Dexterity adjustments; read languages starts at 4th level.
 THIEF_SKILLS = [
-    (1, 35, 30, 25, 20, 20, 10, 80, 1), (2, 39, 34, 29, 25, 25, 13, 82, 5),
-    (3, 43, 38, 33, 30, 30, 16, 84, 10), (4, 47, 42, 37, 35, 35, 19, 86, 15),
-    (5, 51, 46, 41, 40, 40, 22, 88, 20), (6, 55, 50, 45, 45, 45, 25, 90, 25),
-    (7, 59, 54, 49, 50, 50, 28, 91, 30), (8, 63, 58, 53, 55, 55, 31, 92, 35),
-    (9, 67, 62, 57, 60, 60, 34, 93, 40), (10, 71, 66, 61, 65, 65, 37, 94, 45),
-    (11, 75, 70, 65, 70, 70, 40, 95, 50), (12, 79, 74, 69, 75, 75, 43, 96, 55),
-    (13, 83, 78, 73, 80, 80, 46, 97, 60), (14, 87, 82, 77, 85, 85, 49, 98, 65),
-    (15, 90, 86, 81, 90, 90, 52, 99, 70), (16, 91, 90, 85, 91, 91, 55, 99, 75),
-    (17, 92, 92, 89, 92, 92, 58, 99, 80),
+    (1, 30, 25, 20, 15, 10, 10, 85, 0),
+    (2, 35, 29, 25, 21, 15, 10, 86, 0),
+    (3, 40, 33, 30, 27, 20, 15, 87, 0),
+    (4, 45, 37, 35, 33, 25, 15, 88, 20),
+    (5, 50, 42, 40, 40, 31, 20, 90, 25),
+    (6, 55, 47, 45, 47, 37, 20, 92, 30),
+    (7, 60, 52, 50, 55, 43, 25, 94, 35),
+    (8, 65, 57, 55, 62, 49, 25, 96, 40),
+    (9, 70, 62, 60, 70, 56, 30, 98, 45),
+    (10, 80, 67, 65, 78, 63, 30, 99, 50),
+    (11, 90, 72, 70, 86, 70, 35, 99.1, 55),
+    (12, 100, 77, 75, 94, 77, 35, 99.2, 60),
+    (13, 105, 82, 80, 99, 85, 40, 99.3, 65),
+    (14, 110, 87, 85, 99, 93, 40, 99.4, 70),
+    (15, 115, 92, 90, 99, 99, 50, 99.5, 75),
+    (16, 125, 97, 95, 99, 99, 50, 99.6, 80),
+    (17, 125, 99, 99, 99, 99, 55, 99.7, 80),
 ]
 
 
-# --- Class progression (OSRIC / OGL 1e tables) ---------------------------
+# --- Class progression (1e PHB values) ------------------------------------
 # Spell-slots-per-day by class level -> {spell_level: count}.
 CLERIC_SPELLS = {
     1: {1: 1}, 2: {1: 2}, 3: {1: 2, 2: 1}, 4: {1: 3, 2: 2}, 5: {1: 3, 2: 3, 3: 1},
@@ -116,47 +128,52 @@ CLERIC_SPELLS = {
     13: {1: 6, 2: 6, 3: 6, 4: 4, 5: 2, 6: 2}, 14: {1: 6, 2: 6, 3: 6, 4: 5, 5: 3, 6: 2},
 }
 DRUID_SPELLS = {
-    1: {1: 1}, 2: {1: 2, 2: 1}, 3: {1: 2, 2: 1}, 4: {1: 2, 2: 2}, 5: {1: 3, 2: 2},
-    6: {1: 3, 2: 2, 3: 1}, 7: {1: 4, 2: 3, 3: 1}, 8: {1: 4, 2: 3, 3: 2},
-    9: {1: 4, 2: 3, 3: 2, 4: 1}, 10: {1: 5, 2: 3, 3: 3, 4: 2},
-    11: {1: 5, 2: 3, 3: 3, 4: 2, 5: 1}, 12: {1: 5, 2: 4, 3: 4, 4: 3, 5: 2, 6: 1},
-    13: {1: 6, 2: 5, 3: 5, 4: 4, 5: 3, 6: 2}, 14: {1: 6, 2: 6, 3: 6, 4: 5, 5: 4, 6: 3},
+    1: {1: 2}, 2: {1: 2, 2: 1}, 3: {1: 3, 2: 2, 3: 1}, 4: {1: 4, 2: 2, 3: 2},
+    5: {1: 4, 2: 3, 3: 2}, 6: {1: 4, 2: 3, 3: 2, 4: 1}, 7: {1: 4, 2: 4, 3: 3, 4: 1},
+    8: {1: 4, 2: 4, 3: 3, 4: 2}, 9: {1: 5, 2: 4, 3: 3, 4: 2, 5: 1},
+    10: {1: 5, 2: 4, 3: 3, 4: 3, 5: 2}, 11: {1: 5, 2: 5, 3: 3, 4: 3, 5: 2, 6: 1},
+    12: {1: 5, 2: 5, 3: 4, 4: 4, 5: 3, 6: 2, 7: 1},
+    13: {1: 6, 2: 5, 3: 5, 4: 5, 5: 4, 6: 3, 7: 2},
+    14: {1: 6, 2: 6, 3: 6, 4: 6, 5: 5, 6: 4, 7: 3},
 }
 MU_SPELLS = {
     1: {1: 1}, 2: {1: 2}, 3: {1: 2, 2: 1}, 4: {1: 3, 2: 2}, 5: {1: 4, 2: 2, 3: 1},
-    6: {1: 4, 2: 3, 3: 2}, 7: {1: 4, 2: 3, 3: 2, 4: 1}, 8: {1: 4, 2: 3, 3: 3, 4: 2},
-    9: {1: 4, 2: 4, 3: 3, 4: 2, 5: 1}, 10: {1: 4, 2: 4, 3: 3, 4: 2, 5: 2},
-    11: {1: 4, 2: 4, 3: 4, 4: 3, 5: 3}, 12: {1: 5, 2: 4, 3: 4, 4: 3, 5: 3, 6: 1},
-    13: {1: 5, 2: 5, 3: 4, 4: 3, 5: 3, 6: 2}, 14: {1: 5, 2: 5, 3: 5, 4: 4, 5: 4, 6: 2, 7: 1},
+    6: {1: 4, 2: 2, 3: 2}, 7: {1: 4, 2: 3, 3: 2, 4: 1}, 8: {1: 4, 2: 3, 3: 3, 4: 2},
+    9: {1: 4, 2: 3, 3: 3, 4: 2, 5: 1}, 10: {1: 4, 2: 4, 3: 3, 4: 2, 5: 2},
+    11: {1: 4, 2: 4, 3: 4, 4: 3, 5: 3}, 12: {1: 4, 2: 4, 3: 4, 4: 4, 5: 4, 6: 1},
+    13: {1: 5, 2: 5, 3: 5, 4: 4, 5: 4, 6: 2},
+    14: {1: 5, 2: 5, 3: 5, 4: 4, 5: 4, 6: 2, 7: 1},
 }
 ILLUSIONIST_SPELLS = {
-    1: {1: 1}, 2: {1: 2}, 3: {1: 2, 2: 1}, 4: {1: 3, 2: 2}, 5: {1: 4, 2: 3, 3: 1},
-    6: {1: 4, 2: 3, 3: 2}, 7: {1: 4, 2: 3, 3: 2, 4: 1}, 8: {1: 4, 2: 3, 3: 2, 4: 2},
+    1: {1: 1}, 2: {1: 2}, 3: {1: 2, 2: 1}, 4: {1: 3, 2: 2}, 5: {1: 4, 2: 2, 3: 1},
+    6: {1: 4, 2: 3, 3: 1}, 7: {1: 4, 2: 3, 3: 2}, 8: {1: 4, 2: 3, 3: 2, 4: 1},
     9: {1: 5, 2: 3, 3: 3, 4: 2}, 10: {1: 5, 2: 4, 3: 3, 4: 2, 5: 1},
     11: {1: 5, 2: 4, 3: 3, 4: 3, 5: 2}, 12: {1: 5, 2: 5, 3: 4, 4: 3, 5: 2, 6: 1},
-    13: {1: 5, 2: 5, 3: 4, 4: 3, 5: 2, 6: 2}, 14: {1: 5, 2: 5, 3: 4, 4: 3, 5: 2, 6: 2, 7: 1},
+    13: {1: 5, 2: 5, 3: 4, 4: 3, 5: 2, 6: 2},
+    14: {1: 5, 2: 5, 3: 4, 4: 3, 5: 2, 6: 2, 7: 1},
 }
-# Ranger casts a few DRUID spells (8th+); they also gain a couple of magic-user
-# spells (10th+), noted in abilities — the single spell-slot column shows the
-# druidic list (the ranger's primary casting).
+# Rangers cast a few DRUID spells (8th+) and MAGIC-USER spells (9th+). The single
+# spell-slot column shows the druidic list; magic-user slots are noted in abilities.
 RANGER_SPELLS = {
-    8: {1: 1}, 9: {1: 1}, 10: {1: 1, 3: 1}, 11: {1: 2, 3: 1}, 12: {1: 2, 3: 2},
-    13: {1: 2, 2: 1, 3: 2}, 14: {1: 2, 2: 2, 3: 2}, 15: {1: 2, 2: 2, 3: 2},
-    16: {1: 2, 2: 2, 3: 2},
+    8: {1: 1}, 9: {1: 1}, 10: {1: 2}, 11: {1: 2}, 12: {1: 2, 2: 1}, 13: {1: 2, 2: 1},
+    14: {1: 2, 2: 2}, 15: {1: 2, 2: 2}, 16: {1: 2, 2: 2, 3: 1},
 }
-# Paladins cast clerical spells as a cleric of (level - 8) from 9th level (OSRIC).
-PALADIN_SPELLS = {L: CLERIC_SPELLS[L - 8] for L in range(9, 17)}
+# Paladins have their own clerical spell table from 9th level.
+PALADIN_SPELLS = {
+    9: {1: 1}, 10: {1: 2}, 11: {1: 2, 2: 1}, 12: {1: 2, 2: 2}, 13: {1: 2, 2: 2, 3: 1},
+    14: {1: 3, 2: 2, 3: 1}, 15: {1: 3, 2: 2, 3: 1, 4: 1}, 16: {1: 3, 2: 3, 3: 1, 4: 1},
+}
 
 _XP = {
-    "Fighter": {1: 0, 2: 1900, 3: 4250, 4: 7750, 5: 16000, 6: 35000, 7: 75000, 8: 125000, 9: 250000, 10: 500000, 11: 750000, 12: 1000000},
-    "Paladin": {1: 0, 2: 2550, 3: 5500, 4: 12500, 5: 25000, 6: 45000, 7: 95000, 8: 175000, 9: 325000, 10: 600000, 11: 1000000, 12: 1350000, 13: 1700000, 14: 2050000, 15: 2400000, 16: 2750000},
-    "Ranger": {1: 0, 2: 2250, 3: 4500, 4: 9500, 5: 20000, 6: 40000, 7: 90000, 8: 150000, 9: 225000, 10: 325000, 11: 650000, 12: 975000, 13: 1300000, 14: 1625000, 15: 1950000, 16: 2275000},
-    "Cleric": {1: 0, 2: 1550, 3: 2900, 4: 6000, 5: 13250, 6: 27000, 7: 55000, 8: 110000, 9: 220000, 10: 450000, 11: 675000, 12: 900000, 13: 1125000, 14: 1350000},
-    "Druid": {1: 0, 2: 2000, 3: 4000, 4: 8000, 5: 12000, 6: 20000, 7: 35000, 8: 60000, 9: 90000, 10: 125000, 11: 200000, 12: 300000, 13: 750000, 14: 1500000},
-    "Magic-User": {1: 0, 2: 2400, 3: 4800, 4: 10250, 5: 22000, 6: 40000, 7: 60000, 8: 80000, 9: 140000, 10: 250000, 11: 375000, 12: 750000, 13: 1125000, 14: 1500000},
-    "Illusionist": {1: 0, 2: 2500, 3: 4750, 4: 9000, 5: 18000, 6: 35000, 7: 60250, 8: 95000, 9: 144500, 10: 220000, 11: 440000, 12: 660000, 13: 880000, 14: 1100000},
-    "Thief": {1: 0, 2: 1250, 3: 2500, 4: 5000, 5: 10000, 6: 20000, 7: 40000, 8: 70000, 9: 110000, 10: 160000, 11: 220000, 12: 440000},
-    "Assassin": {1: 0, 2: 1600, 3: 3000, 4: 5750, 5: 12250, 6: 24750, 7: 50000, 8: 99000, 9: 200500, 10: 300000, 11: 400000, 12: 600000, 13: 750000, 14: 1000000, 15: 1500000},
+    "Fighter": {1: 0, 2: 2000, 3: 4000, 4: 8000, 5: 18000, 6: 35000, 7: 70000, 8: 125000, 9: 250000, 10: 500000, 11: 750000, 12: 1000000},
+    "Paladin": {1: 0, 2: 2750, 3: 5500, 4: 12000, 5: 24000, 6: 45000, 7: 95000, 8: 175000, 9: 350000, 10: 700000, 11: 1050000, 12: 1400000, 13: 1750000, 14: 2100000, 15: 2450000, 16: 2800000},
+    "Ranger": {1: 0, 2: 2250, 3: 4500, 4: 10000, 5: 20000, 6: 40000, 7: 90000, 8: 150000, 9: 225000, 10: 325000, 11: 650000, 12: 975000, 13: 1300000, 14: 1625000, 15: 1950000, 16: 2275000},
+    "Cleric": {1: 0, 2: 1500, 3: 3000, 4: 6000, 5: 13000, 6: 27500, 7: 55000, 8: 110000, 9: 225000, 10: 450000, 11: 675000, 12: 900000, 13: 1125000, 14: 1350000},
+    "Druid": {1: 0, 2: 2000, 3: 4000, 4: 7500, 5: 12500, 6: 20000, 7: 35000, 8: 60000, 9: 90000, 10: 125000, 11: 200000, 12: 300000, 13: 750000, 14: 1500000},
+    "Magic-User": {1: 0, 2: 2500, 3: 5000, 4: 10000, 5: 22500, 6: 40000, 7: 60000, 8: 90000, 9: 135000, 10: 250000, 11: 375000, 12: 750000, 13: 1125000, 14: 1500000},
+    "Illusionist": {1: 0, 2: 2250, 3: 4500, 4: 9000, 5: 18000, 6: 35000, 7: 60000, 8: 95000, 9: 145000, 10: 220000, 11: 440000, 12: 660000, 13: 880000, 14: 1100000},
+    "Thief": {1: 0, 2: 1250, 3: 2500, 4: 5000, 5: 10000, 6: 20000, 7: 42500, 8: 70000, 9: 110000, 10: 160000, 11: 220000, 12: 440000},
+    "Assassin": {1: 0, 2: 1500, 3: 3000, 4: 6000, 5: 12000, 6: 25000, 7: 50000, 8: 100000, 9: 200000, 10: 300000, 11: 425000, 12: 575000, 13: 750000, 14: 1000000, 15: 1500000},
 }
 # name -> (hit_die, [prime requisites], save_group, attack_group,
 #          hd_rule=(die, cap_level, post_hp_per_level, dice_at_L1), spells, abilities)
@@ -164,9 +181,9 @@ CLASSES_1E = {
     "Fighter":     ("d10", ["Strength"], "fighter", "fighter", (10, 9, 3, 1), None,
                     ["Multiple melee attacks at higher level", "Any weapon/armour"]),
     "Paladin":     ("d10", ["Strength", "Charisma"], "fighter", "fighter", (10, 9, 3, 1), PALADIN_SPELLS,
-                    ["Detect evil", "Lay on hands", "Turn undead (from 3rd)", "Casts clerical spells as a cleric of level minus 8 (from 9th)", "Warhorse"]),
+                    ["Detect evil", "Lay on hands", "Turn undead (from 3rd)", "Casts clerical spells (from 9th)", "Warhorse"]),
     "Ranger":      ("d8", ["Strength", "Intelligence", "Wisdom"], "fighter", "fighter", (8, 10, 2, 2), RANGER_SPELLS,
-                    ["Tracking", "Bonus damage vs giant-class foes", "Spell column shows druid spells (8th+); also gains a few magic-user spells (10th+)"]),
+                    ["Tracking", "Bonus damage vs giant-class foes", "Spell column shows druid spells (8th+); also gains a few magic-user spells (9th+)"]),
     "Cleric":      ("d8", ["Wisdom"], "cleric", "cleric", (8, 9, 2, 1), CLERIC_SPELLS,
                     ["Turn undead", "Bonus spells for high Wisdom"]),
     "Druid":       ("d8", ["Wisdom", "Charisma"], "cleric", "cleric", (8, 14, 0, 1), DRUID_SPELLS,
@@ -197,7 +214,9 @@ def _class_level_rows(name, meta):
         hd = str(L + (start - 1)) if L <= capL else f"{maxdice}+{(L - capL) * post}"
         ab = _band(ATTACK, ag, L)
         sv = _band(SAVES, sg, L)
-        atk = ("1/1" if L <= 6 else "3/2" if L <= 12 else "2/1") if ag == "fighter" else "1"
+        # Rangers gain extra attacks later than fighters and paladins.
+        two, three = (7, 14) if name == "Ranger" else (6, 12)
+        atk = ("1/1" if L <= two else "3/2" if L <= three else "2/1") if ag == "fighter" else "1"
         sp = spells.get(L) if spells else None
         slots = json.dumps({str(k): v for k, v in sp.items()}) if sp else None
         out.append((
@@ -219,7 +238,7 @@ def main():
         CREATE TABLE attack_1e (class_group TEXT, lvl_min INT, lvl_max INT, thac0 INT);
         CREATE TABLE thief_skills_1e (level INT, pick_pockets INT, open_locks INT,
             find_traps INT, move_silently INT, hide_shadows INT, hear_noise INT,
-            climb_walls INT, read_languages INT);
+            climb_walls REAL, read_languages INT);
         CREATE TABLE class_group_1e (class_name TEXT, save_group TEXT, attack_group TEXT);
         CREATE TABLE classes_1e (name TEXT, slug TEXT, hit_die TEXT,
             prime_requisite TEXT, save_group TEXT, attack_group TEXT, special_abilities TEXT);

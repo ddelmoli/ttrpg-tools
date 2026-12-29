@@ -20,6 +20,7 @@ from tools import export_session as _export
 from tools import char_pdf as _cpdf
 from tools import item_weights as _iw
 from tools import homebrew_classes as _hb
+from tools.lookup import _load_class_1e
 from tools import dm_session as _dm
 from tools import images as _img
 from tools import tts as _tts
@@ -144,7 +145,7 @@ def _combat_effects_overrides() -> dict:
     return out
 
 
-_class_xp_cache: dict[str, list[int]] = {}
+_class_xp_cache: dict[tuple[str, str], list[int]] = {}  # (ruleset, class)
 
 # 2e kits and common synonyms map onto their PHB base class for XP-table
 # lookup. The kits use the base class's progression in the published rules.
@@ -172,7 +173,10 @@ _CLASS_ALIASES: dict[str, str] = {
 def _class_xp_table(cls: str) -> list[int]:
     """Return [xp_required at level 1, level 2, ...] for a class.
 
-    Resolution order:
+    1e campaigns use global/1e.db, then homebrew. A class in neither gets an
+    empty list (no XP bar) rather than 2e totals.
+
+    2e campaigns (or a missing 1e.db) resolve in this order:
       1. Homebrew classes (global/homebrew/classes/*.json) — preferred so
          home-brewed entries win over aliases.
       2. PHB classes (global/2e.db).
@@ -182,11 +186,21 @@ def _class_xp_table(cls: str) -> list[int]:
     key = (cls or "").strip().lower()
     if not key:
         return []
-    if key in _class_xp_cache:
-        return _class_xp_cache[key]
+    use_1e = _c.ruleset() == "1e" and _1E_DB.exists()
+    cache_key = ("1e" if use_1e else "2e", key)
+    if cache_key in _class_xp_cache:
+        return _class_xp_cache[cache_key]
 
-    table: list[int] = _hb.homebrew_xp_table(key)
+    table: list[int] = []
+    if use_1e:
+        try:
+            _, level_rows, _ = _load_class_1e(_1E_DB, key)
+            table = [int(r["xp_required"]) for r in level_rows]
+        except sqlite3.Error:
+            table = []
     if not table:
+        table = _hb.homebrew_xp_table(key)
+    if not table and not use_1e:
         candidates = [key]
         if key in _CLASS_ALIASES:
             candidates.append(_CLASS_ALIASES[key].lower())
@@ -211,7 +225,7 @@ def _class_xp_table(cls: str) -> list[int]:
         except sqlite3.Error:
             table = []
 
-    _class_xp_cache[key] = table
+    _class_xp_cache[cache_key] = table
     return table
 
 

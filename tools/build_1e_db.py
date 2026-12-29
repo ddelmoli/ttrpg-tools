@@ -2,9 +2,8 @@
 """Build global/1e.db — AD&D 1st Edition mechanical tables for 1e campaigns.
 
 Sources:
-  - Saving throws: OSRIC (Old School Reference and Index Compilation), Open Game
-    Content under the OGL. Checked against the 1e DMG (p. 79): they agree except
-    for fighters of 19th level and up, where OSRIC is one better.
+  - Saving throws: 1e DMG matrix (p. 79). Paladins are fighters with their +2 on
+    all saves (PHB p. 22) already taken off the number needed.
   - To-hit and turning undead: 1e DMG matrices (pp. 74-75).
   - XP, spell slots, thief skills and fighter-type attacks per round: checked
     against the 1e PHB class tables (pp. 20-30). OSRIC differs on many of these.
@@ -43,8 +42,7 @@ SAVES = {
         (11, 12, 7, 9, 8, 8, 10),
         (13, 14, 5, 7, 6, 5, 8),
         (15, 16, 4, 6, 5, 4, 7),
-        (17, 18, 3, 5, 4, 4, 6),
-        (19, 99, 2, 4, 3, 3, 5),
+        (17, 99, 3, 5, 4, 4, 6),
     ],
     "cleric": [
         (1, 3, 10, 14, 13, 16, 15),
@@ -71,6 +69,9 @@ SAVES = {
         (21, 99, 8, 4, 7, 11, 5),
     ],
 }
+
+SAVES["paladin"] = [(lo, hi, *(n - 2 for n in needed))
+                    for lo, hi, *needed in SAVES["fighter"] if lo > 0]
 
 # To-hit Armour Class 0 (THAC0), DMG p. 74. The matrices print 20 for several
 # ACs in a row, so magic-users and thieves show 20 at AC 0 but need 11 to hit
@@ -108,7 +109,7 @@ TURNING = [
 # class -> (save_group, attack_group)
 CLASS_GROUPS = {
     "fighter": ("fighter", "fighter"),
-    "paladin": ("fighter", "fighter"),
+    "paladin": ("paladin", "fighter"),
     "ranger": ("fighter", "fighter"),
     "cleric": ("cleric", "cleric"),
     "druid": ("cleric", "cleric"),
@@ -205,8 +206,8 @@ _XP = {
 CLASSES_1E = {
     "Fighter":     ("d10", ["Strength"], "fighter", "fighter", (10, 9, 3, 1), None,
                     ["Multiple melee attacks at higher level", "Any weapon/armour"]),
-    "Paladin":     ("d10", ["Strength", "Charisma"], "fighter", "fighter", (10, 9, 3, 1), PALADIN_SPELLS,
-                    ["Detect evil", "Lay on hands", "Turn undead (from 3rd)", "Casts clerical spells (from 9th)", "Warhorse"]),
+    "Paladin":     ("d10", ["Strength", "Charisma"], "paladin", "fighter", (10, 9, 3, 1), PALADIN_SPELLS,
+                    ["Detect evil", "+2 on all saving throws (already included in the save numbers)", "Lay on hands", "Turn undead (from 3rd)", "Casts clerical spells (from 9th)", "Warhorse"]),
     "Ranger":      ("d8", ["Strength", "Intelligence", "Wisdom"], "fighter", "fighter", (8, 10, 2, 2), RANGER_SPELLS,
                     ["Tracking", "Bonus damage vs giant-class foes", "Spell column shows druid spells (8th+); also gains a few magic-user spells (9th+)"]),
     "Cleric":      ("d8", ["Wisdom"], "cleric", "cleric", (8, 9, 2, 1), CLERIC_SPELLS,

@@ -485,6 +485,8 @@ def register(mcp):
             target = [16, 18, 17, 20, 19][idx]
         roll_result = random.randint(1, 20)
         success = roll_result >= target
+        if roll_result == 1 and _c.ruleset(cfg) == "1e":
+            success = False  # 1e DMG p. 79: a 1 always fails, whatever the bonuses
 
         return {
             "character": char.get("label", key),
